@@ -29,6 +29,18 @@ pub fn hidden(name: &str, metadata: &fs::Metadata) -> bool {
     name.starts_with('.')
 }
 
+fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
 fn list(path: &Path, show_hidden: bool) -> FileResult<Vec<Entry>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(path)? {
@@ -45,6 +57,9 @@ fn list(path: &Path, show_hidden: bool) -> FileResult<Vec<Entry>> {
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
+        if is_link(&metadata) {
+            continue;
+        }
         let hidden = hidden(&name, &metadata);
         if show_hidden || !hidden {
             entries.push(Entry {
@@ -82,6 +97,64 @@ fn destination(directory: &Path, name: &str) -> FileResult<PathBuf> {
         ));
     }
     Ok(directory.join(name))
+}
+
+fn relative_destination(directory: &Path, name: &str) -> FileResult<PathBuf> {
+    name.split(['/', '\\'])
+        .try_fold(directory.to_path_buf(), |parent, part| {
+            destination(&parent, part)
+        })
+}
+
+fn missing_parent(base: &Path, target: &Path) -> FileResult<Option<PathBuf>> {
+    let relative = target
+        .strip_prefix(base)
+        .expect("destination is relative to base");
+    let mut directory = base.to_path_buf();
+    if let Some(parent) = relative.parent() {
+        for part in parent.components() {
+            directory.push(part);
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() && !is_link(&metadata) => {}
+                Ok(_) => {
+                    return Err(FileError::new(
+                        "invalid",
+                        "通常のフォルダ内を指定してください",
+                    ))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(Some(directory))
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn create_node(path: &Path, folder: bool) -> FileResult<()> {
+    if folder {
+        fs::create_dir(path)?;
+    } else {
+        OpenOptions::new().write(true).create_new(true).open(path)?;
+    }
+    Ok(())
+}
+
+fn create_entry(base: &Path, name: &str, folder: bool) -> FileResult<PathBuf> {
+    let target = relative_destination(base, name)?;
+    if let Some(missing) = missing_parent(base, &target)? {
+        let staging = tempdir_in(missing.parent().expect("base exists"))?;
+        let staged_root = staging.path().join("item");
+        let staged_target =
+            staged_root.join(target.strip_prefix(&missing).expect("missing parent"));
+        fs::create_dir_all(staged_target.parent().expect("staging has parent"))?;
+        create_node(&staged_target, folder)?;
+        rename_new(&staged_root, &missing)?;
+    } else {
+        create_node(&target, folder)?;
+    }
+    Ok(target)
 }
 
 #[cfg(windows)]
@@ -125,7 +198,14 @@ fn rename_new(source: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 fn copy_node(source: &Path, target: &Path) -> FileResult<()> {
-    let kind = fs::symlink_metadata(source)?.file_type();
+    let metadata = fs::symlink_metadata(source)?;
+    if is_link(&metadata) {
+        return Err(FileError::new(
+            "invalid",
+            "リンクを含む項目はコピーできません",
+        ));
+    }
+    let kind = metadata.file_type();
     if kind.is_dir() {
         fs::create_dir(target)?;
         for child in fs::read_dir(source)? {
@@ -223,7 +303,7 @@ pub async fn edit_entry(
             let path = source
                 .as_deref()
                 .ok_or_else(|| FileError::new("invalid", "項目が指定されていません"))?;
-            if fs::symlink_metadata(path)?.file_type().is_symlink() {
+            if is_link(&fs::symlink_metadata(path)?) {
                 return Err(FileError::new(
                     "invalid",
                     "シンボリックリンクは操作できません",
@@ -240,18 +320,7 @@ pub async fn edit_entry(
         };
         let name = name.as_deref().unwrap_or("");
         match action.as_str() {
-            "file" | "folder" => {
-                let path = destination(&directory()?, name)?;
-                if action == "folder" {
-                    fs::create_dir(&path)?;
-                } else {
-                    OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)?;
-                }
-                Ok(Some(path))
-            }
+            "file" | "folder" => Ok(Some(create_entry(&directory()?, name, action == "folder")?)),
             "rename" => {
                 let source = source()?;
                 let parent = source
@@ -269,10 +338,23 @@ pub async fn edit_entry(
             }
             "copy" | "move" => {
                 let source = source()?;
-                let target = destination(&directory()?, name)?;
+                let base = directory()?;
+                let target = relative_destination(&base, name)?;
+                if missing_parent(&base, &target)?.is_some() {
+                    return Err(FileError::new(
+                        "missing",
+                        "先に移動・コピー先のフォルダを作成してください",
+                    ));
+                }
                 if action == "copy" {
                     copy_new(&source, &target)?;
-                } else {
+                } else if source != target {
+                    if target.starts_with(&source) {
+                        return Err(FileError::new(
+                            "invalid",
+                            "元のフォルダの中には移動できません",
+                        ));
+                    }
                     match rename_new(&source, &target) {
                         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
                             copy_new(&source, &target)?;
@@ -357,6 +439,30 @@ pub async fn watch_paths(app: AppHandle, paths: Vec<PathBuf>) -> FileResult<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creates_nested_japanese_paths_without_overwriting() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let file = create_entry(base, "企画/下書き/付箋.md", false).unwrap();
+        fs::write(&file, "keep").unwrap();
+        assert!(create_entry(base, "企画/下書き/付箋.md", false).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "keep");
+        assert!(create_entry(base, "企画/資料", true).unwrap().is_dir());
+        assert!(create_entry(base, "新規/../本文.txt", false).is_err());
+        assert!(!base.join("新規").exists());
+        assert!(create_entry(base, "/作成禁止.txt", false).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocks_nested_operations_through_symlink_parents() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), temp.path().join("linked")).unwrap();
+        assert!(create_entry(temp.path(), "linked/付箋.txt", false).is_err());
+        assert!(!outside.path().join("付箋.txt").exists());
+    }
 
     #[test]
     fn lists_one_level_and_rejects_path_traversal() {

@@ -5,55 +5,72 @@ import { compileBindings, exEntries, keyboardChord, matching } from './bindings'
 import type { Bindings, ExAliases, Shortcut, ShortcutMap } from './bindings'
 import { Modal } from './ui'
 
-export function useKeyboardGuide(overrides: Bindings, enabled: boolean, run: (shortcut: Shortcut) => void) {
+type Origin = 'editor' | 'explorer'
+type Guide = { prefix: string[]; origin: Origin }
+
+export function useKeyboardGuide(overrides: Bindings, enabled: boolean, run: (shortcut: Shortcut, origin: Origin) => void) {
   const bindings = useMemo(() => compileBindings(overrides), [overrides])
-  const [guide, setGuide] = useState<string[]>([])
-  const prefix = useRef<string[]>([])
+  const [guide, setGuide] = useState<Guide | null>(null)
+  const pending = useRef<Guide | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const cancel = useCallback(() => {
-    prefix.current = []
+    pending.current = null
     clearTimeout(timer.current)
     clearTimeout(timeout.current)
-    setGuide(current => current.length ? [] : current)
+    setGuide(null)
   }, [])
-  function keydown(event: KeyboardEvent, view: EditorView) {
-    const cm = getCM(view)
-    const mode = cm?.state.vim
-    if (!enabled || !mode || mode.insertMode || mode.visualMode || cm?.state.dialog
-      || view.compositionStarted) return false
-    if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return false
-    const pending = prefix.current.length > 0
-    if (event.key === 'Escape' && pending) { cancel(); return true }
-    if (!pending && (mode.inputState.keyBuffer.length || mode.inputState.operator || mode.inputState.prefixRepeat.length)) return false
-    if (pending && event.repeat) return true
-    const next = [...prefix.current, keyboardChord(event)]
-    const candidates = matching(bindings.filter(item => item.scope === 'normal'), next)
-    if (!candidates.length) {
-      if (pending) cancel()
-      return pending
+
+  function keysFor(origin: Origin) {
+    return bindings.filter(item => item.scope === 'normal' && (origin === 'editor' || item.id === 'right'))
+  }
+
+  function show(next: Guide, delay: number) {
+    pending.current = next
+    clearTimeout(timer.current)
+    clearTimeout(timeout.current)
+    if (delay === 0) setGuide(next)
+    else timer.current = setTimeout(() => setGuide(next), delay)
+    timeout.current = setTimeout(cancel, 2800)
+  }
+
+  function keydown(event: KeyboardEvent, view?: EditorView) {
+    if (!enabled || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return false
+    const origin = view ? 'editor' : 'explorer'
+    if (pending.current && pending.current.origin !== origin) cancel()
+    const current = pending.current
+    if (view) {
+      const cm = getCM(view)
+      const mode = cm?.state.vim
+      if (!mode || mode.insertMode || mode.visualMode || cm?.state.dialog || view.compositionStarted) return false
+      const { keyBuffer, operator, prefixRepeat } = mode.inputState
+      if (!current && (keyBuffer.length || operator || prefixRepeat.length)) return false
     }
-    if (candidates[0].sequence.length === next.length) {
+    if (event.key === 'Escape' && current) { cancel(); return true }
+    if (current && event.repeat) return true
+    const next = [...(current?.prefix ?? []), keyboardChord(event)]
+    const [candidate] = matching(keysFor(origin), next)
+    if (!candidate) {
+      if (current) cancel()
+      return Boolean(current)
+    }
+    if (candidate.sequence.length === next.length) {
       cancel()
-      run(candidates[0].id)
+      run(candidate.id, origin)
       return true
     }
-    prefix.current = next
-    clearTimeout(timer.current)
-    clearTimeout(timeout.current)
-    if (guide.length) setGuide(next)
-    else timer.current = setTimeout(() => setGuide(next), pending ? 160 : 260)
-    timeout.current = setTimeout(cancel, 2800)
+    show({ prefix: next, origin }, guide ? 0 : current ? 160 : 260)
     return true
   }
+
   function select(sequence: string[], id?: Shortcut) {
+    const origin = guide?.origin ?? 'editor'
     cancel()
-    if (id) { run(id); return }
-    prefix.current = sequence
-    setGuide(sequence)
-    timeout.current = setTimeout(cancel, 2800)
+    if (id) run(id, origin)
+    else show({ prefix: sequence, origin }, 0)
   }
-  return { bindings, cancel, guide, keydown, select }
+
+  return { bindings, cancel, guide, guideBindings: guide ? keysFor(guide.origin) : [], keydown, select }
 }
 
 export function KeyboardGuide({ bindings, prefix, select }: {

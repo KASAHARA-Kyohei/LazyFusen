@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, FileCode2, FileJson2, FileText, Folder, FolderOpen, FolderSearch, Plus, RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { detectLanguage } from './languages'
 import { editEntry, fileName, isDescendant, listDirectory } from './native'
@@ -10,6 +10,7 @@ type Row = Entry & { depth: number; parent: string }
 type ExplorerProps = {
   root: string | null; activePath?: string | null; hidden: boolean; diskVersion: number; width: number
   onOpenFolder: () => void; onOpenFile: (path: string) => void; onClose: () => void; onToggleHidden: () => void
+  onFocusTarget: (target: HTMLElement | null) => void
   onWatch: (paths: string[]) => void; onMove: (source: string, target: string) => void
   onWidth: (width: number) => void; onError: (error: unknown) => void
   ask: (spec: DialogSpec) => Promise<{ choice: string; input?: string }>
@@ -25,7 +26,7 @@ function icon(entry: Entry, expanded: boolean) {
 }
 
 export default function Explorer({ root, activePath, hidden, diskVersion, width, onOpenFolder, onOpenFile, onClose,
-  onToggleHidden, onWatch, onMove, onWidth, onError, ask }: ExplorerProps) {
+  onToggleHidden, onFocusTarget, onWatch, onMove, onWidth, onError, ask }: ExplorerProps) {
   const [children, setChildren] = useState<Record<string, Entry[]>>({})
   const [expanded, setExpanded] = useState<string[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -34,6 +35,11 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const tree = useRef<HTMLDivElement>(null)
+  const start = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    onFocusTarget(tree.current ?? start.current)
+    return () => onFocusTarget(null)
+  }, [onFocusTarget])
   const byPath = useRef(new Map<string, HTMLButtonElement>())
   const generation = useRef(0)
   const onErrorRef = useRef(onError)
@@ -188,7 +194,6 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
       case 'p': void change('paste'); break
       case 'R': void reload(); break
       case 'H': onToggleHidden(); break
-      case 'q': onClose(); break
       case 'ContextMenu':
         if (row) { const rect = byPath.current.get(row.path)?.getBoundingClientRect(); context(rect?.right ?? width, rect?.top ?? 90, row) }
         break
@@ -210,7 +215,12 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
     ...(menu.row ? [{ label: 'ごみ箱へ移動', hint: 'd', run: () => void change('trash', menu.row) }] : []),
     { label: hidden ? '隠しファイルを非表示' : '隠しファイルを表示', hint: 'H', run: onToggleHidden },
   ] : []
-  return <aside className="explorer select-none" style={{ width }}>
+  return <aside className="explorer select-none" style={{ width }} onKeyDown={event => {
+    if (menu || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.key !== 'q') return
+    event.preventDefault()
+    event.stopPropagation()
+    onClose()
+  }}>
     <div className="explorer-head">
       <span>エクスプローラー</span>
       <button type="button" className="icon-button" title="フォルダを開く" aria-label="フォルダを開く" onClick={onOpenFolder}><FolderSearch size={15} /></button>
@@ -243,7 +253,7 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
         })}
         {!rows.length && !loading && <p className="tree-empty">項目がありません</p>}
       </div>
-    </> : <div className="tree-start"><button type="button" onClick={onOpenFolder}><FolderOpen size={16} /> フォルダを開く…</button></div>}
+    </> : <div className="tree-start"><button type="button" ref={start} onClick={onOpenFolder}><FolderOpen size={16} /> フォルダを開く…</button></div>}
     {menu && <div className="menu-list tree-menu" role="menu" aria-label="項目操作" style={{ left: menu.x, top: menu.y }}>
       {items.map(item => <button type="button" role="menuitem" key={item.label} onClick={() => { setMenu(null); item.run() }}>
         {item.label}{'hint' in item && <kbd>{item.hint}</kbd>}

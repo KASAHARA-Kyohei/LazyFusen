@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { listen, TauriEvent } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Moon, PanelLeft, Plus, Sun, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import logo from '../assets/logo.svg'
 import { keyboardChord, validateBindings, validateExAliases } from './bindings'
 import type { Shortcut } from './bindings'
@@ -103,6 +103,15 @@ export function App() {
   }
   const views = useRef<Partial<Record<Pane, EditorView>>>({})
   const pendingFocus = useRef<Pane | null>('primary')
+  const explorerTarget = useRef<HTMLElement | null>(null)
+  const focusExplorerOnMount = useRef(false)
+  const registerExplorerTarget = useCallback((target: HTMLElement | null) => {
+    explorerTarget.current = target
+    if (target && focusExplorerOnMount.current) {
+      focusExplorerOnMount.current = false
+      target.focus()
+    }
+  }, [])
   const saving = useRef(new Set<string>())
   const pendingOpen = useRef(new Map<string, Promise<string | null>>())
   const operation = useRef(false)
@@ -508,25 +517,32 @@ export function App() {
     setSettings(current => ({ ...current, fontSize: Math.max(9, Math.min(36, current.fontSize + delta)) }))
   }
 
-  async function chooseFolder() {
+  async function chooseFolder(focusTree = true) {
     if (operation.current) return null
     operation.current = true
     try {
       const path = (await choosePaths('folder'))[0]
-      if (path) { setRoot(path); setExplorer(true) }
+      if (path) {
+        if (focusTree) {
+          if (explorer && path === root && explorerTarget.current) explorerTarget.current.focus()
+          else focusExplorerOnMount.current = true
+        }
+        setRoot(path)
+        setExplorer(true)
+      }
       return path ?? null
     } catch (error) { notify(error); return null }
     finally { operation.current = false }
   }
 
   function toggleExplorer() {
-    setExplorer(value => !value)
+    focusExplorerOnMount.current = !explorer
+    setExplorer(!explorer)
     if (explorer) focusEditor()
-    else requestAnimationFrame(() => document.querySelector<HTMLElement>('.explorer-tree, .tree-start button')?.focus())
   }
 
   async function showPicker(kind: PickerKind) {
-    if ((kind === 'files' || kind === 'grep') && !root && !(await chooseFolder())) return
+    if ((kind === 'files' || kind === 'grep') && !root && !(await chooseFolder(false))) return
     setPicker(kind)
   }
 
@@ -549,12 +565,21 @@ export function App() {
   }
 
   function pane(direction: 'left' | 'right' | 'up' | 'down') {
+    if (direction === 'left' && explorer && (layout.split !== 'vertical' || layout.pane === 'primary')) {
+      if (explorerTarget.current) explorerTarget.current.focus()
+      else focusExplorerOnMount.current = true
+      return
+    }
     const horizontal = direction === 'up' || direction === 'down'
     if (layout.split !== (horizontal ? 'horizontal' : 'vertical')) return
     focusEditor(direction === 'left' || direction === 'up' ? 'primary' : 'secondary')
   }
 
-  function runShortcut(id: Shortcut) {
+  function runShortcut(id: Shortcut, origin: 'editor' | 'explorer' = 'editor') {
+    if (id === 'right' && origin === 'explorer') {
+      focusEditor(layout.split === 'vertical' ? 'primary' : layout.pane)
+      return
+    }
     const actions: Record<Shortcut, () => void> = {
       explorer: toggleExplorer, files: () => void showPicker('files'), recent: () => void showPicker('recent'),
       grep: () => void showPicker('grep'), close: () => void close(),
@@ -648,6 +673,11 @@ export function App() {
       runShortcut(global.id)
       return
     }
+    if (event.target instanceof Element && event.target.closest('.explorer') && keys.keydown(event)) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
     const key = event.key.toLowerCase()
     const action = ({
@@ -679,7 +709,7 @@ export function App() {
     <div className="work-area">
       {explorer && <Suspense fallback={null}>
         <Explorer key={root} root={root} activePath={tab?.path} hidden={settings.hidden} diskVersion={diskVersion}
-          width={explorerWidth} onWatch={setExpandedWatches} onError={notify} ask={ask}
+          width={explorerWidth} onFocusTarget={registerExplorerTarget} onWatch={setExpandedWatches} onError={notify} ask={ask}
           onOpenFolder={() => void chooseFolder()} onOpenFile={path => void openEntry(path)}
           onClose={toggleExplorer} onToggleHidden={() => setSettings(current => ({ ...current, hidden: !current.hidden }))}
           onWidth={width => setExplorerWidth(Math.round(Math.min(460, Math.max(175, Math.min(window.innerWidth - 240, width)))))}
@@ -701,7 +731,7 @@ export function App() {
               onMount={view => mountPane(paneId, view)} onEditorKey={keys.keydown} />
           </section>
         })}
-        {keys.guide.length > 0 && <KeyboardGuide bindings={keys.bindings} prefix={keys.guide} select={keys.select} />}
+        {keys.guide && <KeyboardGuide bindings={keys.guideBindings} prefix={keys.guide.prefix} select={keys.select} />}
         {dropping && <div className="drop-target">ドロップして開く</div>}
       </div>
     </div>

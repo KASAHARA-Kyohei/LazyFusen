@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { compileBindings, matching, normalizeBinding, validateBindings, validateExAliases } from './bindings'
+import { compileBindings, matching, normalizeBinding, validateBindings, validateExAliases, validateWindowShortcut } from './bindings'
 
 test('resolves WhichKey prefixes and rapid paths from the same configured map', () => {
   const bindings = compileBindings(validateBindings({ grep: 'space f g', previous: 'shift+a' }))
@@ -18,4 +18,13 @@ test('keeps the standard Ex commands available while adding aliases', () => {
   expect(validateExAliases({ write: ' :Memo ' })).toEqual({ write: ':memo' })
   expect(() => validateExAliases({ write: ':memo', quit: ':memo' })).toThrow('重複')
   expect(() => validateExAliases({ forceQuit: ':w' })).toThrow('重複')
+})
+
+test('validates a single global window shortcut and protects existing commands', () => {
+  expect(validateWindowShortcut('Cmd + Option + Shift + m', {}, true)).toBe('Alt+Shift+Meta+M')
+  expect(validateWindowShortcut('', {}, false)).toBeNull()
+  expect(() => validateWindowShortcut('Shift+M', {}, false)).toThrow('同時押し')
+  expect(() => validateWindowShortcut('Ctrl+M Ctrl+N', {}, false)).toThrow('同時押し')
+  expect(() => validateWindowShortcut('Cmd+S', {}, true)).toThrow('保存')
+  expect(() => validateWindowShortcut('Ctrl+Alt+M', { palette: 'Ctrl+Alt+M' }, false)).toThrow('コマンドパレット')
 })

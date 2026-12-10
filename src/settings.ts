@@ -1,4 +1,4 @@
-import { validateBindings, validateExAliases } from './bindings'
+import { defaultWindowShortcut, normalizeWindowShortcut, validateBindings, validateExAliases } from './bindings'
 import type { Bindings, ExAliases } from './bindings'
 
 export type Settings = {
@@ -14,12 +14,13 @@ export type Settings = {
   hidden: boolean
   autoSave: boolean
   alwaysOnTop: boolean
+  windowShortcut: string | null
 }
 
 export const cursorAnimationMaxMs = 160
 export const scrollAnimationMaxMs = 320
 
-export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false }
+export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false, windowShortcut: defaultWindowShortcut }
 
 function readDuration(value: unknown, fallback: number, maximum: number) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -36,6 +37,8 @@ export function readSettings(): Settings {
       cursorAnimationMs: readDuration(value.cursorAnimationMs, defaults.cursorAnimationMs, cursorAnimationMaxMs),
       scrollAnimationMs: readDuration(value.scrollAnimationMs, defaults.scrollAnimationMs, scrollAnimationMaxMs),
       alwaysOnTop: value.alwaysOnTop === true,
+      windowShortcut: value.windowShortcut === null ? null : typeof value.windowShortcut === 'string'
+        ? normalizeWindowShortcut(value.windowShortcut) ?? defaults.windowShortcut : defaults.windowShortcut,
       bindings: validateBindings(value.bindings ?? {}),
       exAliases: validateExAliases(value.exAliases ?? {}),
     }

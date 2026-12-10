@@ -6,6 +6,7 @@ mod launch;
 mod search;
 mod session;
 mod window_pin;
+mod window_shortcut;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -163,14 +164,15 @@ fn main() {
                 launch::arguments(args.into_iter().map(PathBuf::from), Path::new(&cwd)),
             );
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+                let _ = window_shortcut::show(&window);
             }
         }))
         .manage(Access::default())
         .manage(explorer::WatchState::default())
         .manage(search::Searches::default())
         .manage(Mutex::new(()))
+        .manage(window_shortcut::WindowShortcut::default())
+        .plugin(window_shortcut::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
@@ -220,7 +222,8 @@ fn main() {
             session::app_ready,
             session::app_metrics,
             session::close_app,
-            window_pin::set_window_pinned
+            window_pin::set_window_pinned,
+            window_shortcut::set_window_shortcut
         ])
         .build(tauri::generate_context!())
         .expect("LazyFusenの起動に失敗しました");
@@ -235,12 +238,26 @@ fn main() {
             let _ = app.emit_to("main", "session-close", ());
         }
         #[cfg(target_os = "macos")]
-        RunEvent::Opened { urls } => launch::enqueue(
-            app,
-            urls.into_iter()
-                .filter_map(|url| url.to_file_path().ok())
-                .collect(),
-        ),
+        RunEvent::Opened { urls } => {
+            launch::enqueue(
+                app,
+                urls.into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .collect(),
+            );
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window_shortcut::show(&window);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window_shortcut::show(&window);
+            }
+        }
         _ => {}
     });
 }

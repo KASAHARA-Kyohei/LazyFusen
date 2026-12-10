@@ -172,6 +172,10 @@ dialog::backdrop { background: #09091078; }
 .picker-footer span { margin-right: auto; }
 .picker-footer kbd { display: flex; align-items: center; gap: 4px; }
 .settings-modal { width: min(530px, calc(100% - 28px)); }
+.window-shortcut-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 8px; }
+.window-shortcut-field button { border: 1px solid var(--border); border-radius: 4px; padding: 7px 9px; background: var(--hover); }
+.window-shortcut-field button[aria-pressed="true"] { color: var(--accent); }
+.window-shortcut-field p { grid-column: 1 / -1; }
 .shortcut-fields { max-height: min(45vh, 310px); overflow: auto; display: grid; gap: 6px; padding-right: 5px; }
 .dialog-body .shortcut-fields label { grid-template-columns: 1fr 160px; align-items: center; }
 .dialog-body .shortcut-fields input { font-family: var(--editor-font); }

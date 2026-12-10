@@ -22,6 +22,13 @@ pub async fn set_window_pinned(window: WebviewWindow, pinned: bool) -> FileResul
 #[cfg(target_os = "macos")]
 pub use macos::OriginalWindowState;
 
+pub fn is_pinned(window: &WebviewWindow) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::is_pinned(window);
+    #[cfg(not(target_os = "macos"))]
+    window.is_always_on_top().unwrap_or_default()
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{pin_error, FileResult, WebviewWindow};
@@ -36,6 +43,14 @@ mod macos {
 
     #[derive(Default)]
     pub struct OriginalWindowState(Mutex<Option<(Behavior, isize, Policy)>>);
+
+    pub fn is_pinned(window: &WebviewWindow) -> bool {
+        window
+            .state::<OriginalWindowState>()
+            .0
+            .try_lock()
+            .is_ok_and(|state| state.is_some())
+    }
 
     pub async fn set_pinned(window: WebviewWindow, pinned: bool) -> FileResult<()> {
         let (sender, mut receiver) = channel(1);

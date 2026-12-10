@@ -6,7 +6,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Moon, PanelLeft, Pin, Plus, Sun, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import logo from '../assets/logo.svg'
-import { keyboardChord, validateBindings, validateExAliases } from './bindings'
+import { keyboardChord, validateBindings, validateExAliases, validateWindowShortcut } from './bindings'
 import type { Shortcut } from './bindings'
 import { KeyboardGuide, ShortcutSettings, useKeyboardGuide } from './KeyboardGuide'
 import { EditorPane } from './EditorPane'
@@ -197,8 +197,11 @@ export function App() {
     }
   }
 
-  const restoreWindowPin = useEffectEvent(() => {
+  const restoreWindowSettings = useEffectEvent(() => {
     if (settings.alwaysOnTop) void changeWindowPin(true, true)
+    if (settings.windowShortcut) {
+      void native('set_window_shortcut', { shortcut: settings.windowShortcut }).catch(notify)
+    }
   })
 
   function toggleWindowPin() {
@@ -294,7 +297,7 @@ export function App() {
 
   useEffect(() => {
     if (!desktop) return
-    restoreWindowPin()
+    restoreWindowSettings()
     let disposed = false
     const cleanup: (() => void)[] = []
     const subscribe = (registration: Promise<() => void>) => registration.then(stop => {
@@ -308,6 +311,7 @@ export function App() {
     }))
     const launchListener = subscribe(listen<string[]>('launch-paths', event => void handlePaths.current(event.payload)))
     void subscribe(listen('session-close', () => closeRef.current()))
+    void subscribe(listen<string>('window-shortcut-error', event => setNotice(event.payload)))
     void native('app_ready').catch(notify)
 
     void (async () => {
@@ -867,11 +871,16 @@ export function App() {
       </div>
     </Modal>}
     {shortcutSettings && <ShortcutSettings overrides={settings.bindings} aliases={settings.exAliases}
-      save={(values, commands) => {
+      windowShortcut={desktop ? settings.windowShortcut : undefined}
+      save={async (values, commands, shortcut) => {
         const bindings = validateBindings(values)
         const exAliases = validateExAliases(commands)
+        const windowShortcut = desktop ? validateWindowShortcut(shortcut, bindings, mac) : settings.windowShortcut
+        if (desktop) await native('set_window_shortcut', { shortcut: windowShortcut }).catch(error => {
+          throw new Error(nativeError(error).message)
+        })
         keys.cancel()
-        setSettings(current => ({ ...current, bindings, exAliases }))
+        setSettings(current => ({ ...current, bindings, exAliases, windowShortcut }))
         setShortcutSettings(false)
         requestAnimationFrame(() => focusEditor())
       }}

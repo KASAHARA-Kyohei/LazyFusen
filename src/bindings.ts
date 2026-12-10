@@ -83,6 +83,41 @@ export function keyboardChord(event: KeyboardEvent, mapMeta = false) {
   return chord ?? event.key
 }
 
+export const defaultWindowShortcut = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
+  ? 'Alt+Shift+Meta+M' : 'Ctrl+Alt+Shift+M'
+
+const windowModifierNames: Record<string, string> = {
+  control: 'Ctrl', option: 'Alt', command: 'Meta', cmd: 'Meta', win: 'Meta', super: 'Meta',
+}
+
+export function normalizeWindowShortcut(value: string) {
+  const canonical = value.trim().split(/\s*\+\s*/).map(part => windowModifierNames[part.toLowerCase()] ?? part).join('+')
+  const chord = normalizeBinding(canonical)
+  return chord && !chord.includes(' ') && /(?:Ctrl|Alt|Meta)\+/.test(chord) ? chord : null
+}
+
+export function windowShortcutFromKey(event: KeyboardEvent) {
+  const key = event.code.replace(/^(?:Key|Digit)(?=[A-Z0-9]$)/, '')
+  return normalizeWindowShortcut([
+    event.ctrlKey ? 'Ctrl' : '', event.altKey ? 'Alt' : '', event.shiftKey ? 'Shift' : '',
+    event.metaKey ? 'Meta' : '', key,
+  ].filter(Boolean).join('+'))
+}
+
+export function validateWindowShortcut(value: string, bindings: Bindings, mac: boolean) {
+  if (!value.trim()) return null
+  const chord = normalizeWindowShortcut(value)
+  if (!chord) throw new Error('表示・非表示には Ctrl、Alt、Cmd / Win のいずれかを含む同時押しを指定してください')
+  const macAlias = mac && chord.includes('Meta+') && !chord.includes('Ctrl+')
+    ? normalizeWindowShortcut(chord.replace('Meta+', 'Ctrl+')) : null
+  const conflict = compileBindings(bindings).find(item => item.sequence[0] === chord
+    || item.scope === 'global' && item.sequence[0] === macAlias)
+  if (conflict || globalReserved.has(chord)) {
+    throw new Error(`${conflict?.label ?? 'すでに使われているアプリ内ショートカット'}とキーが重複しています`)
+  }
+  return chord
+}
+
 export const matching = (bindings: ShortcutMap, prefix: string[]) =>
   bindings.filter(binding => prefix.every((key, index) => binding.sequence[index] === key))
 

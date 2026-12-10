@@ -16,7 +16,7 @@ import { languageNames } from './languages'
 import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeClipboard, writeFile } from './native'
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
-import { cursorAnimationMaxMs, persistSettings, readSettings } from './settings'
+import { cursorAnimationMaxMs, persistSettings, readSettings, scrollAnimationMaxMs } from './settings'
 import { BackupQueue } from './session'
 import type { Restore, SavedSession } from './session'
 import { ConfirmDialog, MenuBar, Modal, TabStrip } from './ui'
@@ -31,6 +31,11 @@ type Pane = 'primary' | 'secondary'
 type Layout = {
   primary: string; secondary: string | null; pane: Pane; split: 'horizontal' | 'vertical' | null
 }
+
+const motionOptions = {
+  cursor: { title: 'カーソルの動き', label: '移動アニメーション', setting: 'cursorAnimationMs', max: cursorAnimationMaxMs },
+  scroll: { title: 'スクロールの動き', label: 'スクロールアニメーション', setting: 'scrollAnimationMs', max: scrollAnimationMaxMs },
+} as const
 
 const cancelChoice = { value: 'cancel', label: 'キャンセル' }
 const mac = /Mac/.test(navigator.platform)
@@ -81,7 +86,9 @@ export function App() {
   const [picker, setPicker] = useState<PickerKind | null>(null)
   const pickerFromExplorer = useRef(false)
   const [shortcutSettings, setShortcutSettings] = useState(false)
-  const [cursorSettings, setCursorSettings] = useState(false)
+  const [motionSettings, setMotionSettings] = useState<keyof typeof motionOptions | null>(null)
+  const motionOption = motionSettings ? motionOptions[motionSettings] : undefined
+  const motionDuration = motionOption ? settings[motionOption.setting] : 0
   const [restored, setRestored] = useState(!desktop)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [lastOpen, setLastOpen] = useState<OpenMetrics | null>(null)
@@ -516,8 +523,8 @@ export function App() {
   }
 
   function toggleTheme() { setSettings(current => ({ ...current, theme: current.theme === 'dark' ? 'light' : 'dark' })) }
-  function closeCursorSettings() {
-    setCursorSettings(false)
+  function closeMotionSettings() {
+    setMotionSettings(null)
     requestAnimationFrame(() => focusEditor())
   }
 
@@ -653,7 +660,8 @@ export function App() {
       { label: 'パフォーマンス…', run: () => void native<Metrics>('app_metrics').then(setMetrics).catch(notify) },
       { label: '既存ファイルを自動保存', checked: settings.autoSave, run: () => setSettings(current => ({ ...current, autoSave: !current.autoSave })) },
       { label: 'キーバインド設定…', run: () => setShortcutSettings(true) },
-      { label: 'カーソルの動き…', run: () => setCursorSettings(true) },
+      { label: 'カーソルの動き…', run: () => setMotionSettings('cursor') },
+      { label: 'スクロールの動き…', run: () => setMotionSettings('scroll') },
       { label: 'ダークテーマ', checked: settings.theme === 'dark', run: toggleTheme },
       { label: '折り返し', checked: settings.wrap, run: () => setSettings(current => ({ ...current, wrap: !current.wrap })) },
       ...(['absolute', 'relative', 'off'] as const).map((numbers, index) => ({
@@ -673,7 +681,7 @@ export function App() {
   keyHandler.current = event => {
     const inEditor = event.target instanceof Element && event.target.closest('.editor-host')
     if (composing(event) || inEditor && workspace.getView()?.compositionStarted || event.defaultPrevented
-      || dialogResolver.current || picker || shortcutSettings || cursorSettings || metrics || closing.current) return
+      || dialogResolver.current || picker || shortcutSettings || motionSettings || metrics || closing.current) return
     const chord = keyboardChord(event)
     const global = keys.bindings.find(binding => binding.scope === 'global' && (
       binding.sequence[0] === chord || mac && binding.sequence[0] === keyboardChord(event, true)))
@@ -775,18 +783,18 @@ export function App() {
         <div className="dialog-actions"><button type="button" onClick={() => setMetrics(null)}>閉じる</button></div>
       </div>
     </Modal>}
-    {cursorSettings && <Modal title="カーソルの動き" cancel={closeCursorSettings}>
+    {motionOption && <Modal title={motionOption.title} cancel={closeMotionSettings}>
       <div className="dialog-body">
-        <h2>カーソルの動き</h2>
-        <div className="cursor-settings">
-          <label htmlFor="cursor-animation-duration">移動アニメーション</label>
-          <output htmlFor="cursor-animation-duration">{settings.cursorAnimationMs ? `${settings.cursorAnimationMs} ms` : 'オフ'}</output>
-          <input id="cursor-animation-duration" type="range" min={0} max={cursorAnimationMaxMs} step={10} data-autofocus
-            value={settings.cursorAnimationMs}
-            aria-valuetext={settings.cursorAnimationMs ? `${settings.cursorAnimationMs} ミリ秒` : 'オフ'}
-            onChange={event => setSettings(current => ({ ...current, cursorAnimationMs: event.target.valueAsNumber }))} />
+        <h2>{motionOption.title}</h2>
+        <div className="motion-settings">
+          <label htmlFor={motionOption.setting}>{motionOption.label}</label>
+          <output htmlFor={motionOption.setting}>{motionDuration ? `${motionDuration} ms` : 'オフ'}</output>
+          <input id={motionOption.setting} type="range" min={0} max={motionOption.max} step={10} data-autofocus
+            value={motionDuration}
+            aria-valuetext={motionDuration ? `${motionDuration} ミリ秒` : 'オフ'}
+            onChange={event => setSettings(current => ({ ...current, [motionOption.setting]: event.target.valueAsNumber }))} />
         </div>
-        <div className="dialog-actions"><button className="primary" type="button" onClick={closeCursorSettings}>閉じる</button></div>
+        <div className="dialog-actions"><button className="primary" type="button" onClick={closeMotionSettings}>閉じる</button></div>
       </div>
     </Modal>}
     {shortcutSettings && <ShortcutSettings overrides={settings.bindings} aliases={settings.exAliases}

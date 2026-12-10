@@ -8,6 +8,7 @@ export type Settings = {
   wrap: boolean
   fontSize: number
   cursorAnimationMs: number
+  scrollAnimationMs: number
   bindings: Bindings
   exAliases: ExAliases
   hidden: boolean
@@ -15,19 +16,24 @@ export type Settings = {
 }
 
 export const cursorAnimationMaxMs = 160
+export const scrollAnimationMaxMs = 320
 
-export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, bindings: {}, exAliases: {}, hidden: false, autoSave: false }
+export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false }
+
+function readDuration(value: unknown, fallback: number, maximum: number) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.min(maximum, value))
+    : fallback
+}
 
 export function readSettings(): Settings {
   try {
     const value: Partial<Settings> = JSON.parse(localStorage.getItem('lazyfusen.settings') ?? '{}')
-    const duration = value.cursorAnimationMs
     return {
       ...defaults,
       ...value,
-      cursorAnimationMs: typeof duration === 'number' && Number.isFinite(duration)
-        ? Math.max(0, Math.min(cursorAnimationMaxMs, duration))
-        : defaults.cursorAnimationMs,
+      cursorAnimationMs: readDuration(value.cursorAnimationMs, defaults.cursorAnimationMs, cursorAnimationMaxMs),
+      scrollAnimationMs: readDuration(value.scrollAnimationMs, defaults.scrollAnimationMs, scrollAnimationMaxMs),
       bindings: validateBindings(value.bindings ?? {}),
       exAliases: validateExAliases(value.exAliases ?? {}),
     }

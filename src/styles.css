@@ -186,6 +186,6 @@ dialog::backdrop { background: #09091078; }
 .tree-key-help dt { display: flex; gap: 4px; flex-wrap: wrap; }
 .tree-key-help kbd { border: 1px solid var(--border); border-radius: 3px; padding: 1px 3px; color: var(--accent); }
 
-.cursor-settings { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; align-items: center; }
-.cursor-settings output { color: var(--accent); font-family: var(--editor-font); }
-.dialog-body .cursor-settings input { grid-column: 1 / -1; accent-color: var(--accent); padding: 0; }
+.motion-settings { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; align-items: center; }
+.motion-settings output { color: var(--accent); font-family: var(--editor-font); }
+.dialog-body .motion-settings input { grid-column: 1 / -1; accent-color: var(--accent); padding: 0; }

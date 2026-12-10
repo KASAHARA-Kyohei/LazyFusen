@@ -13,6 +13,7 @@ import { defaultFormat, fileName, isDescendant } from './native'
 import type { Format, Opened } from './native'
 import type { SavedTab } from './session'
 import type { Settings } from './settings'
+import { scrollAnimationDuration, smoothScroll } from './smoothScroll'
 
 export type ExAction = 'save' | 'close' | 'saveClose' | 'discard'
 export type Mode = 'NORMAL' | 'INSERT' | 'VISUAL' | 'VISUAL LINE' | 'VISUAL BLOCK' | 'COMMAND' | 'REPLACE' | 'EDIT'
@@ -24,6 +25,7 @@ const options = new Compartment()
 const vimMode = new Compartment()
 const syntax = new Compartment()
 const theme = new Compartment()
+const scrollMotion = new Compartment()
 const exHandlers = new WeakMap<EditorView, (action: ExAction) => void>()
 const statusByView = new WeakMap<EditorView, () => void>()
 const largeText = 2 * 1024 * 1024
@@ -171,10 +173,11 @@ export class Workspace {
       doc: text,
       selection: { anchor: Math.min(length, snapshot?.anchor ?? 0), head: Math.min(length, snapshot?.head ?? 0) },
       extensions: [
-        history(), drawSelection(), cursorMotion, highlightActiveLine(), highlightActiveLineGutter(),
+        history(), drawSelection(), cursorMotion, smoothScroll, highlightActiveLine(), highlightActiveLineGutter(),
         EditorState.allowMultipleSelections.of(true), indentUnit.of('  '),
         vimMode.of(this.settings.vim ? vim() : []), options.of(optionExtensions(this.settings, large)),
         theme.of(this.settings.theme === 'dark' ? darkTheme : []),
+        scrollMotion.of(scrollAnimationDuration.of(this.settings.scrollAnimationMs)),
         syntax.of([]), softTheme, syntaxHighlighting(highlighting),
         search({ top: false }), keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         Prec.highest(EditorView.inputHandler.of((view, _from, _to, _text, insert) => {
@@ -340,6 +343,9 @@ export class Workspace {
       if (previous.vim !== settings.vim) effects.push(vimMode.reconfigure(settings.vim ? vim() : []))
       if (previous.wrap !== settings.wrap || previous.numbers !== settings.numbers) {
         effects.push(options.reconfigure(optionExtensions(settings, buffer.large)))
+      }
+      if (previous.scrollAnimationMs !== settings.scrollAnimationMs) {
+        effects.push(scrollMotion.reconfigure(scrollAnimationDuration.of(settings.scrollAnimationMs)))
       }
       if (previous.theme !== settings.theme) effects.push(theme.reconfigure(settings.theme === 'dark' ? darkTheme : []))
       if (effects.length) this.dispatch(id, { effects })

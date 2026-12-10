@@ -7,7 +7,7 @@ Windows 10 / 11 と macOS 向けのテキストエディタです。起動時は
 ## インストール
 
 - **Windows x64** は NSIS の `*-setup.exe` を実行してください。必要に応じて付属の WebView2 Evergreen ランタイムをオフラインで導入します。ポータブル版は ZIP を展開して `lazyfusen.exe` を起動します。ポータブル版の利用には WebView2 の事前導入が必要です。セッションはどちらもユーザーのアプリデータ領域に保存します。 [WebView2 の配布とインストール](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
-- **macOS 13.3 以降** は Apple Silicon または Intel 用 DMG から `LazyFusen.app` を「アプリケーション」へコピーします。リポジトリの標準ビルドでは配布用署名・公証を行いません。配布時は利用環境に応じて署名・公証してください。
+- **macOS 13.3 以降** は Apple Silicon または Intel 用 DMG から `LazyFusen.app` を「アプリケーション」へコピーします。標準ビルドはアドホック署名で、Apple の公証は付いていません。ダウンロードしたアプリを初めて起動するときは、「プライバシーとセキュリティ」で起動の許可を求められることがあります。 [Tauri の macOS 署名ガイド](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)
 
 日本語を含むパスやスペースを含むパスは、コマンドラインでは引用符で囲みます。
 
@@ -103,8 +103,15 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked
 
 - macOS の配布ビルドは `CI=true pnpm tauri build --bundles app,dmg --ci -- --locked` です。
 - Windows x64 の配布ビルドは `pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci -- --locked` です。
-- GitHub Actions は Windows x64、macOS arm64、macOS x64 でチェック・テスト・パッケージ生成を実行します。成果物は各実行の Artifacts に出力します。3 つのマニフェストのバージョンをそろえて `v0.1.0` 形式のタグを push すると、チェックサム付き成果物が下書きリリースに添付されます。
 - ロゴ原本は `assets/logo.svg` です。`pnpm tauri icon assets/logo.svg` でアイコンを再生成できます。デスクトップで使用する `icon.icns`、`icon.ico`、`icon.png` をコミットしています。
+
+### GitHub Releases への配布
+
+1. `main` を push し、Actions の「Build and test」で Windows x64、macOS Apple Silicon、macOS Intel のビルド結果を確認します。検証用のファイルは実行結果の Artifacts から取得できます。
+2. 配布するコミットにバージョンタグを付けて push します。初回は `v0.1.0` です。バージョンを変更するときは `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` の値をそろえ、`Cargo.lock` も更新します。
+3. タグのビルドがすべて通過すると、Releases に下書きができます。Windows x64 の NSIS インストーラーとポータブル ZIP、macOS 2 種類の DMG、`SHA256SUMS.txt` を確認して公開します。
+
+初回のビルドと下書き作成には、GitHub Actions が発行する `GITHUB_TOKEN` を使います。Windows のインストーラーはコード署名なしで生成されます。
 
 ## Windows 実機の確認手順
 

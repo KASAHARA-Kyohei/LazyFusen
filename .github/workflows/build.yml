@@ -59,16 +59,35 @@ jobs:
           pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $release = "src-tauri/target/x86_64-pc-windows-msvc/release"
+          $installers = @(Get-ChildItem "$release/bundle/nsis" -Filter "*-setup.exe" -File)
+          if ($installers.Count -ne 1 -or $installers[0].Length -eq 0) {
+            throw "Expected a single nonempty Windows x64 installer"
+          }
           New-Item -ItemType Directory -Path packages | Out-Null
-          Copy-Item "$release/bundle/nsis/*-setup.exe" packages/
+          Copy-Item -LiteralPath $installers[0].FullName -Destination packages/
           Compress-Archive -Path "$release/lazyfusen.exe" -DestinationPath packages/LazyFusen-windows-x64-portable.zip
 
       - name: Build macOS disk image
         if: runner.os == 'macOS'
+        shell: bash
+        env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
         run: |
           pnpm tauri build --bundles app,dmg --ci -- --locked
+          bundle=src-tauri/target/release/bundle
+          app="$bundle/macos/LazyFusen.app"
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch "$(uname -m)" "$app/Contents/MacOS/lazyfusen"
+          shopt -s nullglob
+          images=("$bundle"/dmg/*.dmg)
+          if (( ${#images[@]} != 1 )); then
+            echo "Expected one macOS disk image" >&2
+            exit 1
+          fi
+          hdiutil verify -quiet "${images[0]}"
+          version="$(node -p 'require("./package.json").version')"
           mkdir packages
-          cp src-tauri/target/release/bundle/dmg/*.dmg packages/
+          cp "${images[0]}" "packages/LazyFusen-$version-$PACKAGE_PLATFORM.dmg"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -76,11 +95,14 @@ jobs:
           path: packages/
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
 
   release:
     if: github.ref_type == 'tag' && github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: lazyfusen-release-${{ github.ref }}
     permissions:
       contents: write
     steps:
@@ -90,13 +112,30 @@ jobs:
           path: packages
           merge-multiple: true
       - name: Upload packages to a draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           cd packages
-          sha256sum ./*.exe ./*.zip ./*.dmg > SHA256SUMS.txt
+          shopt -s nullglob
+          installers=(./*-setup.exe)
+          apple_silicon=(./LazyFusen-*-macos-arm64.dmg)
+          intel=(./LazyFusen-*-macos-x64.dmg)
+          portable=./LazyFusen-windows-x64-portable.zip
+          if (( ${#installers[@]} != 1 || ${#apple_silicon[@]} != 1 || ${#intel[@]} != 1 )); then
+            echo "Expected one Windows installer and one disk image per macOS architecture" >&2
+            exit 1
+          fi
+          assets=("${installers[0]}" "$portable" "${apple_silicon[0]}" "${intel[0]}")
+          for asset in "${assets[@]}"; do
+            if [ ! -s "$asset" ]; then
+              echo "Missing or empty release asset: $asset" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
           if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"; then
             if [ "$draft" != "true" ]; then
               echo "Release $TAG has already been published."
@@ -105,4 +144,4 @@ jobs:
           else
             gh release create "$TAG" --verify-tag --draft --generate-notes
           fi
-          gh release upload "$TAG" ./*.exe ./*.zip ./*.dmg SHA256SUMS.txt --clobber
+          gh release upload "$TAG" "${assets[@]}" SHA256SUMS.txt --clobber

@@ -1,0 +1,331 @@
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { search, searchKeymap } from '@codemirror/search'
+import { Compartment, EditorState, Prec, Text, Transaction } from '@codemirror/state'
+import type { Extension, TransactionSpec } from '@codemirror/state'
+import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
+import { tags } from '@lezer/highlight'
+import { getCM, Vim, vim } from '@replit/codemirror-vim'
+import { detectLanguage, loadLanguage, plainText } from './languages'
+import { defaultFormat, fileName } from './native'
+import type { Format, Opened } from './native'
+import type { Settings } from './settings'
+
+export type ExAction = 'save' | 'close' | 'saveClose' | 'discard'
+export type Mode = 'NORMAL' | 'INSERT' | 'VISUAL' | 'VISUAL LINE' | 'VISUAL BLOCK' | 'COMMAND' | 'REPLACE' | 'EDIT'
+export type Tab = { id: string; name: string; path: string | null; dirty: boolean; format: Format; language: string }
+type Buffer = { tab: Tab; state: EditorState; saved: Text; savedFormat: Format; revision: string | null; large: boolean; autoLanguage: boolean }
+type Status = { mode: Mode; line: number; column: number; percent: number }
+
+const options = new Compartment()
+const vimMode = new Compartment()
+const syntax = new Compartment()
+const theme = new Compartment()
+const exHandlers = new WeakMap<EditorView, (action: ExAction) => void>()
+const statusByView = new WeakMap<EditorView, () => void>()
+const largeText = 2 * 1024 * 1024
+
+Vim.defineEx('write', 'w', cm => exHandlers.get(cm.cm6)?.('save'))
+Vim.defineEx('quit', 'q', (cm, params) =>
+  exHandlers.get(cm.cm6)?.(params.commandName.endsWith('!') || /^\s*q(?:uit)?!/.test(params.input) || params.argString?.trim() === '!' ? 'discard' : 'close'))
+Vim.defineEx('wq', 'wq', cm => exHandlers.get(cm.cm6)?.('saveClose'))
+
+const highlighting = HighlightStyle.define([
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: 'var(--syntax-mauve)' },
+  { tag: [tags.string, tags.regexp, tags.special(tags.string)], color: 'var(--syntax-green)' },
+  { tag: [tags.integer, tags.float, tags.bool, tags.null, tags.atom], color: 'var(--syntax-peach)' },
+  { tag: [tags.comment, tags.meta], color: 'var(--muted)', fontStyle: 'italic' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName), tags.link], color: 'var(--syntax-blue)' },
+  { tag: [tags.className, tags.typeName, tags.tagName, tags.heading], color: 'var(--syntax-mauve)', fontWeight: '600' },
+  { tag: [tags.propertyName, tags.attributeName], color: 'var(--syntax-blue)' },
+  { tag: tags.strong, fontWeight: '700' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.monospace, color: 'var(--syntax-green)' },
+])
+
+class RelativeNumber extends GutterMarker {
+  constructor(private number: number) { super() }
+  eq(other: RelativeNumber) { return this.number === other.number }
+  toDOM() { return document.createTextNode(String(this.number)) }
+}
+
+const relativeNumbers = gutter({
+  class: 'cm-lineNumbers',
+  lineMarker(view, line) {
+    const doc = view.state.doc
+    return new RelativeNumber(Math.abs(doc.lineAt(line.from).number - doc.lineAt(view.state.selection.main.head).number))
+  },
+  initialSpacer: view => new RelativeNumber(view.state.doc.lines),
+  updateSpacer: (_spacer, update) => new RelativeNumber(update.state.doc.lines),
+  lineMarkerChange: update => update.selectionSet || update.docChanged,
+})
+const softTheme = EditorView.theme({
+  '&': { height: '100%', backgroundColor: 'var(--editor)', color: 'var(--text)' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': { fontFamily: 'var(--editor-font)', lineHeight: '1.65' },
+  '.cm-content': { padding: '16px 0 22px', caretColor: 'var(--accent)' },
+  '.cm-line': { padding: '0 16px 0 12px' },
+  '.cm-gutters': { backgroundColor: 'var(--editor)', color: 'var(--muted)', border: 0 },
+  '.cm-lineNumbers .cm-gutterElement': { minWidth: '40px', padding: '0 9px' },
+  '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--editor-line)' },
+  '.cm-activeLineGutter': { color: 'var(--text)' },
+  '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
+  '.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { background: 'var(--selection) !important' },
+  '.cm-placeholder': { color: 'var(--muted)' },
+  '.cm-panels': { backgroundColor: 'var(--surface)', color: 'var(--text)' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
+  '.cm-textfield, .cm-button': { background: 'var(--editor) !important', color: 'var(--text)', border: '1px solid var(--border)' },
+  '.cm-panel.cm-search': { padding: '8px 24px 8px 10px' },
+  '.cm-vim-panel': { minHeight: '26px', alignItems: 'center' },
+  '.cm-vim-panel input': { color: 'var(--text)' },
+})
+const darkTheme = EditorView.theme({}, { dark: true })
+
+function optionExtensions(settings: Settings, large: boolean): Extension {
+  return [
+    settings.numbers === 'off' ? [] : settings.numbers === 'relative' ? relativeNumbers : lineNumbers(),
+    settings.wrap && !large ? EditorView.lineWrapping : [],
+    !large ? [indentOnInput(), bracketMatching()] : [],
+  ]
+}
+
+function currentMode(view: EditorView | undefined, settings: Settings): Mode {
+  if (!settings.vim) return 'EDIT'
+  const cm = view && getCM(view)
+  if (cm?.state.dialog) return 'COMMAND'
+  const state = cm?.state.vim
+  if (state?.insertMode) return cm?.state.overwrite ? 'REPLACE' : 'INSERT'
+  if (state?.visualMode) return state.visualLine ? 'VISUAL LINE' : state.visualBlock ? 'VISUAL BLOCK' : 'VISUAL'
+  return 'NORMAL'
+}
+
+function sameFormat(a: Format, b: Format) { return a.encoding === b.encoding && a.ending === b.ending }
+
+export function composing(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229 || event.key === 'Process'
+}
+
+export class Workspace {
+  private buffers = new Map<string, Buffer>()
+  private tabs: Tab[] = []
+  private status: Status = { mode: 'NORMAL', line: 1, column: 1, percent: 0 }
+  private tabListeners = new Set<() => void>()
+  private statusListeners = new Set<() => void>()
+  private view: EditorView | undefined
+  private mounts = new Map<EditorView, string>()
+  private current: string | null = null
+  private serial = 0
+
+  constructor(private settings: Settings, private onError: (error: unknown) => void) {}
+
+  getTabs = () => this.tabs
+  getStatus = () => this.status
+  getActive() { return this.current }
+  getView() { return this.view }
+  getBuffer(id: string) { return this.buffers.get(id) }
+  subscribeTabs = (listener: () => void) => {
+    this.tabListeners.add(listener)
+    return () => { this.tabListeners.delete(listener) }
+  }
+  subscribeStatus = (listener: () => void) => {
+    this.statusListeners.add(listener)
+    return () => { this.statusListeners.delete(listener) }
+  }
+
+  private publishTabs() {
+    for (const listener of this.tabListeners) listener()
+  }
+
+  private updateTab(buffer: Buffer, update: Partial<Tab>) {
+    buffer.tab = { ...buffer.tab, ...update }
+    this.tabs = this.tabs.map(tab => tab.id === buffer.tab.id ? buffer.tab : tab)
+    this.publishTabs()
+  }
+
+  create(opened?: Opened): string {
+    const id = crypto.randomUUID()
+    const name = opened ? fileName(opened.path) : ++this.serial === 1 ? '無題' : `無題 ${this.serial}`
+    const language = detectLanguage(name)
+    const large = (opened?.bytes ?? 0) >= largeText
+    const state = EditorState.create({
+      doc: opened?.text ?? '',
+      extensions: [
+        history(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
+        EditorState.allowMultipleSelections.of(true), indentUnit.of('  '),
+        vimMode.of(this.settings.vim ? vim() : []), options.of(optionExtensions(this.settings, large)),
+        theme.of(this.settings.theme === 'dark' ? darkTheme : []),
+        syntax.of([]), softTheme, syntaxHighlighting(highlighting),
+        search({ top: false }), keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+        Prec.highest(EditorView.inputHandler.of((view, _from, _to, _text, insert) => {
+          const mode = getCM(view)?.state.vim
+          if (!view.compositionStarted || !mode || mode.insertMode) return false
+          view.dispatch(insert())
+          return true
+        })),
+        placeholder('メモを入力…'), EditorView.contentAttributes.of({ 'aria-label': 'テキストエディタ', spellcheck: 'false' }),
+      ],
+    })
+    const tab: Tab = { id, name, path: opened?.path ?? null, dirty: false, format: opened?.format ?? defaultFormat, language }
+    this.buffers.set(id, { tab, state, saved: state.doc, savedFormat: tab.format, revision: opened?.revision ?? null, large, autoLanguage: true })
+    this.tabs = [...this.tabs, tab]
+    this.publishTabs()
+    this.configureSyntax(id)
+    return id
+  }
+
+  close(id: string) {
+    this.buffers.delete(id)
+    this.tabs = this.tabs.filter(tab => tab.id !== id)
+    this.publishTabs()
+  }
+
+  reorder(id: string, before: string) {
+    const tab = this.buffers.get(id)?.tab
+    const to = this.tabs.findIndex(item => item.id === before)
+    if (!tab || to === -1 || id === before) return
+    const next = this.tabs.filter(item => item.id !== id)
+    next.splice(to, 0, tab)
+    this.tabs = next
+    this.publishTabs()
+  }
+
+  markSaved(id: string, path: string, revision: string, saved: Text, format: Format) {
+    const buffer = this.buffers.get(id)
+    if (!buffer) return
+    buffer.saved = saved
+    buffer.savedFormat = format
+    buffer.revision = revision
+    const name = fileName(path)
+    const language = buffer.autoLanguage ? detectLanguage(name) : buffer.tab.language
+    this.updateTab(buffer, {
+      path, name, language,
+      dirty: !buffer.state.doc.eq(saved) || !sameFormat(buffer.tab.format, format),
+    })
+    this.configureSyntax(id)
+  }
+
+  changeFormat(id: string, format: Format) {
+    const buffer = this.buffers.get(id)
+    if (!buffer) return
+    this.updateTab(buffer, { format, dirty: !buffer.state.doc.eq(buffer.saved) || !sameFormat(format, buffer.savedFormat) })
+  }
+
+  changeLanguage(id: string, language: string) {
+    const buffer = this.buffers.get(id)
+    if (!buffer) return
+    buffer.autoLanguage = false
+    this.updateTab(buffer, { language })
+    this.configureSyntax(id)
+  }
+
+  private configureSyntax(id: string) {
+    const buffer = this.buffers.get(id)
+    if (!buffer || buffer.large || buffer.tab.language === plainText) {
+      if (buffer) this.dispatch(id, { effects: syntax.reconfigure([]) })
+      return
+    }
+    const language = buffer.tab.language
+    void loadLanguage(language).then(extension => {
+      if (this.buffers.get(id)?.tab.language === language) {
+        this.dispatch(id, { effects: syntax.reconfigure(extension) })
+      }
+    }).catch(this.onError)
+  }
+
+  configure(settings: Settings) {
+    const previous = this.settings
+    this.settings = settings
+    for (const [id, buffer] of this.buffers) {
+      const effects = []
+      if (previous.vim !== settings.vim) effects.push(vimMode.reconfigure(settings.vim ? vim() : []))
+      if (previous.wrap !== settings.wrap || previous.numbers !== settings.numbers) {
+        effects.push(options.reconfigure(optionExtensions(settings, buffer.large)))
+      }
+      if (previous.theme !== settings.theme) effects.push(theme.reconfigure(settings.theme === 'dark' ? darkTheme : []))
+      if (effects.length) this.dispatch(id, { effects })
+    }
+    this.refreshStatus()
+  }
+
+  setActive(view: EditorView, id: string) {
+    this.view = view
+    this.current = id
+    this.refreshStatus()
+  }
+
+  attach(view: EditorView, id: string, handleEx: (action: ExAction) => void) {
+    const buffer = this.buffers.get(id)
+    if (!buffer) return
+    this.mounts.set(view, id)
+    exHandlers.set(view, handleEx)
+    view.setState(buffer.state)
+    this.observeVim(view)
+  }
+
+  detach(view: EditorView) {
+    this.mounts.delete(view)
+    exHandlers.delete(view)
+    statusByView.delete(view)
+    if (this.view === view) this.view = undefined
+  }
+
+  private observeVim(view: EditorView) {
+    const cm = getCM(view)
+    if (!cm || !this.settings.vim) return
+    const refresh = () => { if (view === this.view) this.refreshStatus() }
+    const old = statusByView.get(view)
+    if (old) {
+      cm.off('vim-mode-change', old)
+      cm.off('dialog', old)
+    }
+    statusByView.set(view, refresh)
+    cm.on('vim-mode-change', refresh)
+    cm.on('dialog', refresh)
+  }
+
+  update(view: EditorView, transactions: readonly Transaction[]) {
+    const id = this.mounts.get(view)
+    if (id) this.apply(id, transactions, view)
+    else view.update(transactions)
+  }
+
+  dispatch(id: string, spec: TransactionSpec) {
+    const buffer = this.buffers.get(id)
+    if (buffer) this.apply(id, [buffer.state.update(spec)])
+  }
+
+  private apply(id: string, transactions: readonly Transaction[], origin?: EditorView) {
+    const buffer = this.buffers.get(id)
+    const state = transactions.at(-1)?.state
+    if (!buffer || !state) return
+    buffer.state = state
+    for (const [view, mounted] of this.mounts) {
+      if (mounted !== id) continue
+      const oldVim = getCM(view)
+      view.update(transactions)
+      if (oldVim !== getCM(view)) this.observeVim(view)
+    }
+    if (transactions.some(tr => tr.docChanged)) {
+      const dirty = !state.doc.eq(buffer.saved) || !sameFormat(buffer.tab.format, buffer.savedFormat)
+      if (dirty !== buffer.tab.dirty) this.updateTab(buffer, { dirty })
+    }
+    if (!origin || origin === this.view || this.current === id) this.refreshStatus()
+  }
+
+  refreshStatus() {
+    const buffer = this.current ? this.buffers.get(this.current) : undefined
+    const head = buffer?.state.selection.main.head ?? 0
+    const line = buffer?.state.doc.lineAt(head)
+    const next = {
+      mode: currentMode(this.view, this.settings),
+      line: line?.number ?? 1,
+      column: line ? head - line.from + 1 : 1,
+      percent: buffer?.state.doc.length ? Math.floor(head * 100 / buffer.state.doc.length) : 0,
+    }
+    if (next.mode === this.status.mode && next.line === this.status.line
+      && next.column === this.status.column && next.percent === this.status.percent) return
+    this.status = next
+    for (const listener of this.statusListeners) listener()
+  }
+}

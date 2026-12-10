@@ -13,7 +13,7 @@ type Split = 'horizontal' | 'vertical'
 export type CreationRequest = { action: 'create' | 'directory'; initial?: string }
 type FileAction = CreationRequest['action'] | 'rename' | 'basename' | 'trash' | 'copy' | 'move' | 'paste'
 type ExplorerProps = {
-  root: string | null; activePath?: string | null; hidden: boolean; diskVersion: number; width: number
+  visible: boolean; root: string | null; activePath?: string | null; hidden: boolean; diskVersion: number; width: number
   pendingCreation?: CreationRequest
   onCreationStarted: () => void
   onRootUnavailable: (path: string) => void
@@ -49,7 +49,7 @@ function expandParents(expanded: string[], root: string, path: string) {
   return parents.length ? [...expanded, ...parents] : expanded
 }
 
-export default function Explorer({ root, activePath, hidden, diskVersion, width, pendingCreation, onCreationStarted,
+export default function Explorer({ visible, root, activePath, hidden, diskVersion, width, pendingCreation, onCreationStarted,
   onRootUnavailable, onOpenFolder, onOpenFile, onFind,
   onClose, onToggleHidden, onFocusTarget, onWatch, onMove, onWidth, onError, ask }: ExplorerProps) {
   const [children, setChildren] = useState<Record<string, Entry[]>>({})
@@ -70,16 +70,17 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
   onErrorRef.current = onError
 
   useLayoutEffect(() => {
+    if (!visible) return
     onFocusTarget(tree.current ?? start.current)
     return () => onFocusTarget(null)
-  }, [onFocusTarget])
+  }, [onFocusTarget, visible])
 
   function reload() { setReloadCount(version => version + 1) }
 
   const rootUnavailable = useEffectEvent(onRootUnavailable)
 
   useEffect(() => {
-    if (!root) return
+    if (!visible || !root) return
     let disposed = false
     setLoading(true)
     const paths = [root, ...expanded]
@@ -105,12 +106,13 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
       }
     })
     return () => { disposed = true }
-  }, [root, hidden, expanded, diskVersion, reloadCount])
+  }, [visible, root, hidden, expanded, diskVersion, reloadCount])
 
   useEffect(() => {
+    if (!visible) return
     onWatch(expanded)
     return () => onWatch([])
-  }, [expanded, onWatch])
+  }, [expanded, onWatch, visible])
 
   useEffect(() => {
     if (root && activePath && isDescendant(root, activePath)) {
@@ -132,6 +134,10 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
   }, [focusRequest, root])
 
   useEffect(() => {
+    if (!visible) {
+      setMenu(null)
+      return
+    }
     if (!menu) return
     contextMenu.current?.querySelector('button')?.focus()
     function dismiss(event: PointerEvent) {
@@ -139,7 +145,7 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
     }
     window.addEventListener('pointerdown', dismiss)
     return () => window.removeEventListener('pointerdown', dismiss)
-  }, [menu])
+  }, [menu, visible])
 
   const rows: Row[] = []
   function visit(parent: string, depth: number) {
@@ -390,7 +396,7 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
     ...(menu.row ? [{ label: 'ごみ箱へ移動', hint: 'd', run: () => void change('trash', menu.row) }] : []),
     { label: hidden ? '隠しファイルを非表示' : '隠しファイルを表示', hint: 'H', run: onToggleHidden },
   ] : []
-  return <aside className="explorer select-none" style={{ width }} onKeyDown={keydown} aria-label="エクスプローラー">
+  return <aside className="explorer select-none" style={{ width }} hidden={!visible} onKeyDown={keydown} aria-label="エクスプローラー">
     <div className="explorer-head">
       <span>エクスプローラー</span>
       <button type="button" className="icon-button" title="フォルダを開く" aria-label="フォルダを開く" onClick={() => onOpenFolder()}><FolderSearch size={15} /></button>

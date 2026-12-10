@@ -267,9 +267,21 @@ pub fn restore_window(app: &AppHandle, window: &WebviewWindow) {
         if on_screen {
             let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
         }
+        let window_config = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|config| config.label == window.label());
+        let min_width = window_config
+            .and_then(|config| config.min_width)
+            .unwrap_or_default();
+        let min_height = window_config
+            .and_then(|config| config.min_height)
+            .unwrap_or_default();
         let _ = window.set_size(LogicalSize::new(
-            geometry.width.clamp(460.0, 4000.0),
-            geometry.height.clamp(330.0, 3000.0),
+            geometry.width.min(4000.0).max(min_width),
+            geometry.height.min(3000.0).max(min_height),
         ));
         if geometry.maximized {
             let _ = window.maximize();

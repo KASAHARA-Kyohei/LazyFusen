@@ -12,7 +12,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "visible": false, "title": "LazyFusen", "width": 1050, "height": 700, "minWidth": 460, "minHeight": 330 }
+      { "label": "main", "visible": false, "title": "LazyFusen", "width": 1050, "height": 700, "minWidth": 320, "minHeight": 240 }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'",

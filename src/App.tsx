@@ -42,6 +42,14 @@ const cancelChoice = { value: 'cancel', label: 'キャンセル' }
 const mac = /Mac/.test(navigator.platform)
 const mod = mac ? '⌘' : 'Ctrl+'
 
+const compactWindow = window.matchMedia('(max-width: 639px)')
+const isCompactWindow = () => compactWindow.matches
+
+function subscribeCompactWindow(onChange: () => void) {
+  compactWindow.addEventListener('change', onChange)
+  return () => compactWindow.removeEventListener('change', onChange)
+}
+
 function StatusBar({ workspace, tab }: { workspace: Workspace; tab: Tab | undefined }) {
   const status = useSyncExternalStore(workspace.subscribeStatus, workspace.getStatus)
   return <footer className="status-bar" aria-label="エディタの状態">
@@ -49,7 +57,7 @@ function StatusBar({ workspace, tab }: { workspace: Workspace; tab: Tab | undefi
     <span className="status-name" title={tab?.path ?? tab?.name}>{tab?.name}{tab?.dirty && ' ●'}{tab?.external && ' · 外部変更'}</span>
     <span className="status-spacer" />
     {tab && <>
-      <select aria-label="ファイルの種類" value={tab.language} onChange={event => workspace.changeLanguage(tab.id, event.target.value)}>
+      <select className="status-language" aria-label="ファイルの種類" value={tab.language} onChange={event => workspace.changeLanguage(tab.id, event.target.value)}>
         {languageNames.map(language => <option key={language}>{language}</option>)}
       </select>
       <select aria-label="文字コード" value={tab.format.encoding}
@@ -82,6 +90,8 @@ export function App() {
   const [pendingCreation, setPendingCreation] = useState<(CreationRequest & { path: string }) | null>(null)
   const [recent, setRecent] = useState<string[]>([])
   const [explorer, setExplorer] = useState(false)
+  const compact = useSyncExternalStore(subscribeCompactWindow, isCompactWindow)
+  const explorerVisible = explorer && !compact
   const [explorerWidth, setExplorerWidth] = useState(240)
   const [expandedWatches, setExpandedWatches] = useState<string[]>([])
   const [diskVersion, setDiskVersion] = useState(0)
@@ -116,6 +126,7 @@ export function App() {
   const pendingFocus = useRef<Pane | null>('primary')
   const explorerTarget = useRef<HTMLElement | null>(null)
   const focusExplorerOnMount = useRef(false)
+  const explorerFocused = useRef(false)
   const registerExplorerTarget = useCallback((target: HTMLElement | null) => {
     explorerTarget.current = target
     if (target && focusExplorerOnMount.current) {
@@ -160,6 +171,13 @@ export function App() {
       view.focus()
     }
   }, [layout, workspace])
+
+  useLayoutEffect(() => {
+    if (compact) {
+      focusExplorerOnMount.current = false
+      if (explorerFocused.current) views.current[layout.pane]?.focus()
+    }
+  }, [compact, layout.pane])
 
   function newTab() { activate(workspace.create(), true) }
 
@@ -540,7 +558,7 @@ export function App() {
     try {
       const path = (await choosePaths('folder'))[0]
       if (path) {
-        if (focusTree) {
+        if (focusTree && !isCompactWindow()) {
           if (explorer && path === root && explorerTarget.current) explorerTarget.current.focus()
           else focusExplorerOnMount.current = true
         }
@@ -564,6 +582,10 @@ export function App() {
   }
 
   function toggleExplorer() {
+    if (compact) {
+      setNotice('ウィンドウを広げるとエクスプローラーを表示できます。')
+      return
+    }
     focusExplorerOnMount.current = !explorer
     setExplorer(!explorer)
     if (explorer) focusEditor()
@@ -594,7 +616,7 @@ export function App() {
   }
 
   function pane(direction: 'left' | 'right' | 'up' | 'down') {
-    if (direction === 'left' && explorer && (layout.split !== 'vertical' || layout.pane === 'primary')) {
+    if (direction === 'left' && explorerVisible && (layout.split !== 'vertical' || layout.pane === 'primary')) {
       if (explorerTarget.current) explorerTarget.current.focus()
       else focusExplorerOnMount.current = true
       return
@@ -628,7 +650,9 @@ export function App() {
       if (!(event.target instanceof Element) || !event.target.closest('.which-key')) cancelGuide.current()
     }
     function focus(event: FocusEvent) {
-      if (!(event.target instanceof Element) || !event.target.closest('.editor-host, .which-key')) cancelGuide.current()
+      const target = event.target instanceof Element ? event.target : null
+      explorerFocused.current = Boolean(target?.closest('.explorer'))
+      if (!target?.closest('.editor-host, .which-key')) cancelGuide.current()
     }
     document.addEventListener('pointerdown', dismiss)
     document.addEventListener('focusin', focus)
@@ -665,7 +689,7 @@ export function App() {
       { label: 'フォルダ内の文字列検索', run: () => void showPicker('grep') },
     ] },
     { title: '表示', items: [
-      { label: 'エクスプローラー', checked: explorer, run: toggleExplorer },
+      { label: 'エクスプローラー', checked: explorerVisible, run: toggleExplorer },
       { label: '上下に分割', run: () => split('horizontal') },
       { label: '左右に分割', run: () => split('vertical') },
       ...(layout.split ? [{ label: '分割を解除', run: closeSplit }] : []),
@@ -723,9 +747,9 @@ export function App() {
     return () => window.removeEventListener('keydown', handler, true)
   }, [])
 
-  return <main className="app">
+  return <main className="app" data-compact={compact ? true : undefined}>
     <header className="toolbar select-none">
-      <button className="icon-button" type="button" aria-label="エクスプローラー" title="エクスプローラー" aria-pressed={explorer} onClick={toggleExplorer}><PanelLeft size={16} /></button>
+      {!compact && <button className="icon-button" type="button" aria-label="エクスプローラー" title="エクスプローラー" aria-pressed={explorerVisible} onClick={toggleExplorer}><PanelLeft size={16} /></button>}
       <div className="brand"><img src={logo} alt="" /><strong>LazyFusen</strong></div>
       <MenuBar groups={menu} />
       <span className="toolbar-spacer" />
@@ -739,7 +763,7 @@ export function App() {
     </div>
     <div className="work-area">
       {explorer && <Suspense fallback={null}>
-        <Explorer key={root} root={root} activePath={tab?.path} hidden={settings.hidden} diskVersion={diskVersion}
+        <Explorer key={root} visible={explorerVisible} root={root} activePath={tab?.path} hidden={settings.hidden} diskVersion={diskVersion}
           width={explorerWidth} onFocusTarget={registerExplorerTarget} onWatch={setExpandedWatches} onError={notify} ask={ask}
           pendingCreation={pendingCreation?.path === root ? pendingCreation : undefined}
           onCreationStarted={() => setPendingCreation(null)} onRootUnavailable={clearMissingRoot}
@@ -782,7 +806,10 @@ export function App() {
           pickerFromExplorer.current = false
           setPicker(null)
           if (fromExplorer) {
-            if (!accepted) requestAnimationFrame(() => explorerTarget.current?.focus())
+            if (!accepted) requestAnimationFrame(() => {
+              if (explorerTarget.current) explorerTarget.current.focus()
+              else focusEditor()
+            })
           } else requestAnimationFrame(() => focusEditor())
         }} />
     </Suspense>}

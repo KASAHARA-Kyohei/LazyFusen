@@ -123,6 +123,7 @@ dialog::backdrop { background: #09091078; }
 .editor-pane[data-active-pane="true"] .pane-label { color: var(--accent); }
 .toolbar .icon-button[aria-pressed="true"] { color: var(--accent); background: var(--hover); }
 .explorer { position: relative; display: flex; flex: none; flex-direction: column; min-height: 0; background: var(--chrome); border-right: 1px solid var(--border); max-width: 55%; }
+.explorer[hidden] { display: none; }
 .explorer-head { display: flex; align-items: center; height: 37px; padding: 0 5px 0 9px; border-bottom: 1px solid var(--border); gap: 1px; font-size: 11px; }
 .explorer-head > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-head .icon-button { width: 22px; }
@@ -189,3 +190,20 @@ dialog::backdrop { background: #09091078; }
 .motion-settings { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; align-items: center; }
 .motion-settings output { color: var(--accent); font-family: var(--editor-font); }
 .dialog-body .motion-settings input { grid-column: 1 / -1; accent-color: var(--accent); padding: 0; }
+
+.app[data-compact] .toolbar { position: relative; height: 34px; gap: 8px; padding-inline: 8px; }
+.app[data-compact] .brand strong { display: none; }
+.app[data-compact] .menu-bar details { position: static; }
+.app[data-compact] .menu-bar .menu-list {
+  inset-inline-start: 8px; top: 100%; max-width: calc(100% - 16px);
+  max-height: calc(100vh - 42px); overflow: auto;
+}
+.app[data-compact] .tab-row { height: 29px; }
+.app[data-compact] .tab { min-width: 96px; }
+.app[data-compact] .status-bar { height: 23px; gap: 5px; padding-right: 5px; }
+.app[data-compact] .status-name { min-width: 0; }
+.app[data-compact] .status-bar select { max-width: 80px; }
+.app[data-compact] .status-percent { display: none; }
+@media (max-width: 399px) {
+  .app[data-compact] .status-language { display: none; }
+}

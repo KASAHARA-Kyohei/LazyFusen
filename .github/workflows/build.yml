@@ -77,7 +77,7 @@ jobs:
           bundle=src-tauri/target/release/bundle
           app="$bundle/macos/LazyFusen.app"
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch "$(uname -m)" "$app/Contents/MacOS/lazyfusen"
+          lipo "$app/Contents/MacOS/lazyfusen" -verify_arch "$(uname -m)"
           shopt -s nullglob
           images=("$bundle"/dmg/*.dmg)
           if (( ${#images[@]} != 1 )); then

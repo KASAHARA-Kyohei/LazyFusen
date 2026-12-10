@@ -26,10 +26,11 @@ Neo-tree 風エクスプローラーでは、作成・名前変更の Enter 確�
 
 最終チェックでは Vitest 6 件と Rust 11 件が通過しました。GitHub Actions の定義を actionlint で検証し、タグのバージョン不一致、成果物の欠落、公開済みリリースの扱いをローカルで模擬検証しました。
 
+[初回の GitHub Actions 実行](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/runs/48546484325)では Windows x64 のテストと NSIS・ポータブル ZIP の生成が通過しました。macOS は両アーキテクチャで DMG を生成し、その後の `lipo` 検証で失敗しました。Xcode 16.4 の `lipo` に合わせ、入力ファイルを `-verify_arch` より前に指定しました。
+
 ## 検証が残っている項目
 
 - Windows 10 / 11 の実機で NSIS、WebView2、ポータブル ZIP、ファイル関連付け、右クリックメニュー、ごみ箱、ドロップ、Microsoft IME を確認する。[Windows 実機の確認手順](README.md#windows-実機の確認手順)
-- macOS Intel と Windows のビルドは GitHub Actions の実行環境で確認する。この作業フォルダには GitHub リモートが未設定のため、ワークフローの実行とリリースの公開は未実施。
 - macOS では入力処理のブラウザ検証を実施済み。実物の日本語 IME による候補変換は未確認。
 - Windows 標準メモ帳との実測比較は未実施。[性能の計測](README.md#性能の計測)
 

@@ -38,3 +38,15 @@ export const choosePaths = (kind: 'open' | 'save' | 'folder', name?: string) =>
 export const readFile = (path: string) => native<Opened>('read_file', { path })
 export const writeFile = (path: string, text: string, format: Format, expected: string | null) =>
   native<string>('write_file', { path, text, format, expected })
+
+export type Entry = { path: string; name: string; directory: boolean; hidden: boolean }
+export type EntryAction = 'file' | 'folder' | 'rename' | 'trash' | 'copy' | 'move'
+export type SearchHit = { path: string; relative: string; line: number | null; preview: string | null }
+export type SearchResult = { hits: SearchHit[]; limited: boolean }
+export const listDirectory = (path: string, showHidden: boolean) =>
+  native<Entry[]>('list_directory', { path, showHidden })
+export const editEntry = (action: EntryAction, args: { source?: string; directory?: string; name?: string }) =>
+  native<string | null>('edit_entry', { action, ...args })
+export const classifyPaths = (paths: string[]) => native<Entry[]>('classify_paths', { paths })
+export const isDescendant = (root: string, path: string) =>
+  path === root || path.startsWith(root.endsWith('/') || root.endsWith('\\') ? root : root + (root.includes('\\') ? '\\' : '/'))

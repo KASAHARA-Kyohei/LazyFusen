@@ -93,7 +93,12 @@ export function Modal({ title, className, children, cancel }: {
   title: string; className?: string; children: ReactNode; cancel: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
+  useEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    element.showModal()
+    element.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+  }, [])
   return <dialog ref={dialog} aria-label={title} className={className} onCancel={event => {
     event.preventDefault()
     cancel()
@@ -114,11 +119,11 @@ export function ConfirmDialog({ spec, resolve }: {
       <h2>{spec.title}</h2>
       {spec.message && <p>{spec.message}</p>}
       {spec.input && <label>{spec.input.label}
-        <input name="value" autoFocus defaultValue={spec.input.initial} required={spec.input.required} />
+        <input name="value" data-autofocus defaultValue={spec.input.initial} required={spec.input.required} />
       </label>}
       <div className="dialog-actions">
         {spec.choices.map(choice => <button key={choice.value} value={choice.value}
-          formNoValidate={choice.value === 'cancel'} autoFocus={!spec.input && choice.value === 'cancel'}
+          formNoValidate={choice.value === 'cancel'} data-autofocus={!spec.input && choice.value === 'cancel' ? true : undefined}
           className={choice.danger ? 'danger' : choice.primary ? 'primary' : ''}>{choice.label}</button>)}
       </div>
     </form>

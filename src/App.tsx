@@ -1,20 +1,32 @@
 import { redo, undo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { Moon, Plus, Sun, X } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Moon, PanelLeft, Plus, Sun, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import logo from '../assets/logo.svg'
+import { keyboardChord, validateBindings } from './bindings'
+import type { Shortcut } from './bindings'
+import { KeyboardGuide, ShortcutSettings, useKeyboardGuide } from './KeyboardGuide'
 import { EditorPane } from './EditorPane'
 import { composing, Workspace } from './editor'
 import type { ExAction, Tab } from './editor'
 import { languageNames } from './languages'
-import { choosePaths, desktop, encodingNames, fileName, native, nativeError, readFile, writeFile } from './native'
-import type { Encoding, Ending } from './native'
+import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeFile } from './native'
+import type { Encoding, Ending, SearchHit } from './native'
+import type { PickerKind } from './Picker'
 import { persistSettings, readSettings } from './settings'
 import { ConfirmDialog, MenuBar, TabStrip } from './ui'
 import type { DialogSpec, MenuGroup } from './ui'
 import './styles.css'
+
+const Explorer = lazy(() => import('./Explorer'))
+const Picker = lazy(() => import('./Picker'))
+type Pane = 'primary' | 'secondary'
+type Layout = {
+  primary: string; secondary: string | null; pane: Pane; split: 'horizontal' | 'vertical' | null
+}
 
 const cancelChoice = { value: 'cancel', label: 'キャンセル' }
 const mac = /Mac/.test(navigator.platform)
@@ -24,7 +36,7 @@ function StatusBar({ workspace, tab }: { workspace: Workspace; tab: Tab | undefi
   const status = useSyncExternalStore(workspace.subscribeStatus, workspace.getStatus)
   return <footer className="status-bar" aria-label="エディタの状態">
     <span className="mode-chip" data-mode={status.mode}>{status.mode}</span>
-    <span className="status-name" title={tab?.path ?? tab?.name}>{tab?.name}{tab?.dirty && ' ●'}</span>
+    <span className="status-name" title={tab?.path ?? tab?.name}>{tab?.name}{tab?.dirty && ' ●'}{tab?.external && ' · 外部変更'}</span>
     <span className="status-spacer" />
     {tab && <>
       <select aria-label="ファイルの種類" value={tab.language} onChange={event => workspace.changeLanguage(tab.id, event.target.value)}>
@@ -50,21 +62,59 @@ export function App() {
   const [dialog, setDialog] = useState<DialogSpec | null>(null)
   const dialogResolver = useRef<((value: { choice: string; input?: string }) => void) | null>(null)
   const [workspace] = useState(() => new Workspace(settings, error => setNotice(nativeError(error).message)))
-  const [active, setActive] = useState<string>(() => workspace.create())
+  const [layout, setLayout] = useState<Layout>(() => ({
+    primary: workspace.create(), secondary: null, split: null, pane: 'primary',
+  }))
+  const active = layout[layout.pane] ?? layout.primary
   const tabs = useSyncExternalStore(workspace.subscribeTabs, workspace.getTabs)
   const [insertId, setInsertId] = useState<string | null>(active)
-  const [focused, setFocused] = useState<EditorView | null>(null)
+  const [root, setRoot] = useState<string | null>(null)
+  const [recent, setRecent] = useState<string[]>([])
+  const [explorer, setExplorer] = useState(false)
+  const [explorerWidth, setExplorerWidth] = useState(240)
+  const [expandedWatches, setExpandedWatches] = useState<string[]>([])
+  const [diskVersion, setDiskVersion] = useState(0)
+  const [picker, setPicker] = useState<PickerKind | null>(null)
+  const [shortcutSettings, setShortcutSettings] = useState(false)
+  const views = useRef<Partial<Record<Pane, EditorView>>>({})
+  const pendingFocus = useRef<Pane | null>('primary')
   const saving = useRef(new Set<string>())
   const pendingOpen = useRef(new Map<string, Promise<string | null>>())
   const operation = useRef(false)
   const [dropping, setDropping] = useState(false)
   const tab = tabs.find(item => item.id === active)
 
-  function activate(id: string, insert = false) {
-    setActive(id)
-    setInsertId(insert ? id : null)
-    if (id === active) focused?.focus()
+  function focusEditor(pane = layout.pane) {
+    views.current[pane]?.focus()
   }
+
+  function activate(id: string, insert = false) {
+    pendingFocus.current = layout.pane
+    setLayout(current => ({ ...current, [current.pane]: id }))
+    setInsertId(insert ? id : null)
+  }
+
+  function onPaneFocus(pane: Pane, id: string, view: EditorView) {
+    workspace.setActive(view, id)
+    setLayout(current => current.pane === pane ? current : { ...current, pane })
+  }
+
+  function mountPane(pane: Pane, view: EditorView | null) {
+    if (view) views.current[pane] = view
+    else delete views.current[pane]
+  }
+
+  useLayoutEffect(() => {
+    const pane = pendingFocus.current
+    if (!pane) return
+    const view = views.current[pane]
+    const id = layout[pane]
+    if (view && id) {
+      pendingFocus.current = null
+      workspace.setActive(view, id)
+      view.focus()
+    }
+  }, [layout, workspace])
 
   function newTab() { activate(workspace.create(), true) }
 
@@ -101,11 +151,37 @@ export function App() {
     return task
   }
 
+  function remember(path: string) {
+    setRecent(current => [path, ...current.filter(item => item !== path)].slice(0, 60))
+  }
+
+  async function openEntry(path: string, line: number | null = null) {
+    const id = await openPath(path)
+    if (id) {
+      activate(id)
+      const canonical = workspace.getBuffer(id)?.tab.path
+      if (canonical) remember(canonical)
+      if (line) {
+        workspace.jump(id, line)
+        requestAnimationFrame(() => workspace.jump(id, line))
+      }
+    }
+    return id
+  }
+
   async function openPaths(paths: string[]) {
-    // One at a time preserves the order selected in the native dialog.
-    let last: string | null = null
-    for (const path of paths) last = await openPath(path) ?? last
-    if (last) activate(last)
+    if (!paths.length) return
+    try {
+      const entries = await classifyPaths(paths)
+      for (const entry of entries) {
+        if (entry.directory) {
+          setRoot(entry.path)
+          setExplorer(true)
+        } else {
+          await openEntry(entry.path)
+        }
+      }
+    } catch (error) { notify(error) }
   }
 
   const handlePaths = useRef(openPaths)
@@ -125,12 +201,57 @@ export function App() {
     return () => { disposed = true; unlisten?.() }
   }, [])
 
+  const watchKey = JSON.stringify([...new Set([root, ...expandedWatches, ...tabs.map(item => item.path)].filter(Boolean))])
   useEffect(() => {
-    if (focused) {
-      workspace.setActive(focused, active)
-      focused.focus()
+    if (desktop) void native('watch_paths', { paths: JSON.parse(watchKey) }).catch(notify)
+  }, [watchKey])
+
+  const diskRef = useRef<(paths: string[]) => void>(() => {})
+  diskRef.current = paths => {
+    if (root && (!paths.length || paths.some(path => isDescendant(root, path) || isDescendant(path, root)))) {
+      setDiskVersion(version => version + 1)
     }
-  }, [active, focused, workspace])
+    for (const item of workspace.getTabs()) {
+      const path = item.path
+      if (!path || saving.current.has(item.id) || (paths.length && !paths.some(changed => isDescendant(changed, path)))) continue
+      const oldRevision = workspace.getBuffer(item.id)?.revision
+      void readFile(path).then(opened => {
+        const buffer = workspace.getBuffer(item.id)
+        if (!buffer || buffer.tab.path !== path || buffer.revision !== oldRevision || saving.current.has(item.id)) return
+        if (opened.revision === oldRevision) { workspace.markExternal(item.id, false); return }
+        if (buffer.tab.dirty) {
+          if (!buffer.tab.external) setNotice(`${item.name} が外部で変わりました。保存時に確認します。`)
+          workspace.markExternal(item.id, true)
+        } else workspace.reload(item.id, opened)
+      }).catch(() => {
+        const buffer = workspace.getBuffer(item.id)
+        if (buffer?.tab.path === path && buffer.revision === oldRevision) workspace.markExternal(item.id, true)
+      })
+    }
+  }
+  useEffect(() => {
+    if (!desktop) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
+    const paths = new Set<string>()
+    let all = false
+    const refresh = () => {
+      const batch = all ? [] : [...paths]
+      paths.clear()
+      all = false
+      diskRef.current(batch)
+    }
+    const windowFocus = () => { all = true; clearTimeout(timer); timer = setTimeout(refresh, 180) }
+    window.addEventListener('focus', windowFocus)
+    void listen<string[]>('disk-changed', event => {
+      if (!event.payload.length) all = true
+      for (const path of event.payload) paths.add(path)
+      clearTimeout(timer)
+      timer = setTimeout(refresh, 180)
+    }).then(dispose => { if (disposed) dispose(); else stop = dispose }).catch(notify)
+    return () => { disposed = true; stop?.(); clearTimeout(timer); window.removeEventListener('focus', windowFocus) }
+  }, [])
 
   useEffect(() => {
     workspace.configure(settings)
@@ -180,6 +301,7 @@ export function App() {
         revision = await writeFile(path, text, format, conflict.revision ?? null)
       }
       workspace.markSaved(id, path, revision, saved, format)
+      remember(path)
       return !workspace.getBuffer(id)?.tab.dirty
     } catch (error) {
       notify(error)
@@ -206,17 +328,20 @@ export function App() {
     const index = list.findIndex(item => item.id === id)
     const next = list[index + 1] ?? list[index - 1]
     workspace.close(id)
-    if (id === workspace.getActive() || id === active) {
-      if (next) activate(next.id)
-      else newTab()
-    }
+    const replacement = next?.id ?? workspace.create()
+    if (!next) setInsertId(replacement)
+    pendingFocus.current = layout.pane
+    setLayout(current => ({
+      ...current, primary: current.primary === id ? replacement : current.primary,
+      secondary: current.secondary === id ? replacement : current.secondary,
+    }))
   }
 
-  function onEx(action: ExAction) {
-    if (action === 'save') void save()
-    if (action === 'close') void close()
-    if (action === 'discard') void close(active, true)
-    if (action === 'saveClose') void save().then(saved => { if (saved) void close(active) })
+  function onEx(action: ExAction, id: string) {
+    if (action === 'save') void save(id)
+    if (action === 'close') void close(id)
+    if (action === 'discard') void close(id, true)
+    if (action === 'saveClose') void save(id).then(saved => { if (saved) void close(id) })
   }
 
   function withView(run: (view: EditorView) => void) {
@@ -250,11 +375,95 @@ export function App() {
     setSettings(current => ({ ...current, fontSize: Math.max(9, Math.min(36, current.fontSize + delta)) }))
   }
 
+  async function chooseFolder() {
+    if (operation.current) return null
+    operation.current = true
+    try {
+      const path = (await choosePaths('folder'))[0]
+      if (path) { setRoot(path); setExplorer(true) }
+      return path ?? null
+    } catch (error) { notify(error); return null }
+    finally { operation.current = false }
+  }
+
+  function toggleExplorer() {
+    setExplorer(value => !value)
+    if (explorer) focusEditor()
+    else requestAnimationFrame(() => document.querySelector<HTMLElement>('.explorer-tree, .tree-start button')?.focus())
+  }
+
+  async function showPicker(kind: PickerKind) {
+    if ((kind === 'files' || kind === 'grep') && !root && !(await chooseFolder())) return
+    setPicker(kind)
+  }
+
+  function split(axis: NonNullable<Layout['split']>) {
+    const alternative = tabs.find(item => item.id !== active)?.id
+    pendingFocus.current = 'secondary'
+    setLayout(current => ({ ...current, split: axis, secondary: current.secondary ?? alternative ?? current.primary, pane: 'secondary' }))
+    setInsertId(null)
+  }
+
+  function closeSplit() {
+    pendingFocus.current = 'primary'
+    setLayout({ primary: active, secondary: null, split: null, pane: 'primary' })
+  }
+
+  function moveTab(delta: number) {
+    const i = tabs.findIndex(item => item.id === active)
+    const next = tabs[(i + tabs.length + delta) % tabs.length]
+    if (next) activate(next.id)
+  }
+
+  function pane(direction: 'left' | 'right' | 'up' | 'down') {
+    const horizontal = direction === 'up' || direction === 'down'
+    if (layout.split !== (horizontal ? 'horizontal' : 'vertical')) return
+    focusEditor(direction === 'left' || direction === 'up' ? 'primary' : 'secondary')
+  }
+
+  function runShortcut(id: Shortcut) {
+    const actions: Record<Shortcut, () => void> = {
+      explorer: toggleExplorer, files: () => void showPicker('files'), recent: () => void showPicker('recent'),
+      grep: () => void showPicker('grep'), close: () => void close(),
+      horizontal: () => split('horizontal'), vertical: () => split('vertical'),
+      previous: () => moveTab(-1), next: () => moveTab(1),
+      left: () => pane('left'), right: () => pane('right'), up: () => pane('up'), down: () => pane('down'),
+      save: () => void save(), palette: () => void showPicker('commands'),
+    }
+    actions[id]()
+  }
+
+  const keys = useKeyboardGuide(settings.bindings, settings.vim, runShortcut)
+  const cancelGuide = useRef(keys.cancel)
+  cancelGuide.current = keys.cancel
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      if (!(event.target instanceof Element) || !event.target.closest('.which-key')) cancelGuide.current()
+    }
+    function focus(event: FocusEvent) {
+      if (!(event.target instanceof Element) || !event.target.closest('.editor-host, .which-key')) cancelGuide.current()
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', focus)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', focus)
+      cancelGuide.current()
+    }
+  }, [])
+
+  function movePath(oldPath: string, newPath: string) {
+    workspace.relocate(oldPath, newPath)
+    setRecent(current => current.map(path => isDescendant(oldPath, path) ? newPath + path.slice(oldPath.length) : path))
+  }
+
   const menu: MenuGroup[] = [
     { title: 'ファイル', items: [
       { label: '新規ファイル', shortcut: `${mod}N`, run: newTab },
       { label: '開く…', shortcut: `${mod}O`, run: () => void chooseOpen() },
-      { label: '保存', shortcut: `${mod}S`, run: () => void save() },
+      { label: 'フォルダを開く…', run: () => void chooseFolder() },
+      { label: '最近開いたファイル', run: () => void showPicker('recent') },
+      { label: '保存', shortcut: keys.bindings.find(item => item.id === 'save')?.sequence.join(' '), run: () => void save() },
       { label: '名前を付けて保存…', shortcut: `${mod}Shift+S`, run: () => void save(active, true) },
       { label: 'タブを閉じる', shortcut: `${mod}W`, run: () => void close() },
     ] },
@@ -265,8 +474,16 @@ export function App() {
       { label: 'コピー', shortcut: `${mod}C`, run: () => void clipboard('copy') },
       { label: '貼り付け', shortcut: `${mod}V`, run: () => void clipboard('paste') },
       { label: '検索・置換', shortcut: `${mod}F`, run: () => withView(openSearchPanel) },
+      { label: 'ファイル検索', run: () => void showPicker('files') },
+      { label: 'フォルダ内の文字列検索', run: () => void showPicker('grep') },
     ] },
     { title: '表示', items: [
+      { label: 'エクスプローラー', checked: explorer, run: toggleExplorer },
+      { label: '上下に分割', run: () => split('horizontal') },
+      { label: '左右に分割', run: () => split('vertical') },
+      ...(layout.split ? [{ label: '分割を解除', run: closeSplit }] : []),
+      { label: 'コマンドパレット', shortcut: keys.bindings.find(item => item.id === 'palette')?.sequence.join(' '), run: () => void showPicker('commands') },
+      { label: 'キーバインド設定…', run: () => setShortcutSettings(true) },
       { label: 'ダークテーマ', checked: settings.theme === 'dark', run: toggleTheme },
       { label: '折り返し', checked: settings.wrap, run: () => setSettings(current => ({ ...current, wrap: !current.wrap })) },
       ...(['absolute', 'relative', 'off'] as const).map((numbers, index) => ({
@@ -284,11 +501,21 @@ export function App() {
 
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {})
   keyHandler.current = event => {
-    if (composing(event) || event.defaultPrevented || dialogResolver.current
-      || (!event.ctrlKey && !event.metaKey) || event.altKey) return
+    if (composing(event) || workspace.getView()?.compositionStarted && event.target instanceof Element
+      && event.target.closest('.editor-host') || event.defaultPrevented || dialogResolver.current || picker || shortcutSettings) return
+    const chord = keyboardChord(event)
+    const global = keys.bindings.find(binding => binding.scope === 'global' && (
+      binding.sequence[0] === chord || mac && binding.sequence[0] === keyboardChord(event, true)))
+    if (global) {
+      event.preventDefault()
+      event.stopPropagation()
+      runShortcut(global.id)
+      return
+    }
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
     const key = event.key.toLowerCase()
     const action = ({
-      n: newTab, o: () => void chooseOpen(), w: () => void close(), s: () => void save(active, event.shiftKey),
+      n: newTab, o: () => void chooseOpen(), w: () => void close(), s: () => { if (event.shiftKey) void save(active, true) },
       f: () => withView(openSearchPanel), '+': () => font(1), '=': () => font(1), '-': () => font(-1),
     } as Record<string, (() => void) | undefined>)[key]
     if (action) { event.preventDefault(); event.stopPropagation(); action() }
@@ -301,6 +528,7 @@ export function App() {
 
   return <main className="app">
     <header className="toolbar select-none">
+      <button className="icon-button" type="button" aria-label="エクスプローラー" title="エクスプローラー" aria-pressed={explorer} onClick={toggleExplorer}><PanelLeft size={16} /></button>
       <div className="brand"><img src={logo} alt="" /><strong>LazyFusen</strong></div>
       <MenuBar groups={menu} />
       <span className="toolbar-spacer" />
@@ -313,14 +541,53 @@ export function App() {
       <button className="icon-button new-tab" type="button" title="新規タブ" aria-label="新規タブ" onClick={newTab}><Plus size={17} /></button>
     </div>
     <div className="work-area">
-      <EditorPane id={active} workspace={workspace} activate={view => { workspace.setActive(view, active); setFocused(view) }}
-        onEx={onEx} autoInsert={insertId === active} />
-      {dropping && <div className="drop-target">ドロップしてファイルを開く</div>}
+      {explorer && <Suspense fallback={null}>
+        <Explorer key={root} root={root} activePath={tab?.path} hidden={settings.hidden} diskVersion={diskVersion}
+          width={explorerWidth} onWatch={setExpandedWatches} onError={notify} ask={ask}
+          onOpenFolder={() => void chooseFolder()} onOpenFile={path => void openEntry(path)}
+          onClose={toggleExplorer} onToggleHidden={() => setSettings(current => ({ ...current, hidden: !current.hidden }))}
+          onWidth={width => setExplorerWidth(Math.round(Math.min(460, Math.max(175, Math.min(window.innerWidth - 240, width)))))}
+          onMove={movePath} />
+      </Suspense>}
+      <div className="editor-panes" data-split={layout.split ?? undefined}>
+        {(['primary', 'secondary'] as const).map(paneId => {
+          const id = layout[paneId]
+          if (!id) return null
+          return <section className="editor-pane" key={paneId} data-active-pane={layout.pane === paneId}
+            aria-label={paneId === 'primary' ? 'メインペイン' : '分割ペイン'}>
+            {layout.split && <div className="pane-label">
+              <span>{tabs.find(item => item.id === id)?.name}</span>
+              {paneId === 'secondary' && <button type="button" className="icon-button" title="分割を解除"
+                aria-label="分割を解除" onClick={closeSplit}><X size={13} /></button>}
+            </div>}
+            <EditorPane id={id} workspace={workspace} activate={view => onPaneFocus(paneId, id, view)}
+              onEx={action => onEx(action, id)} autoInsert={layout.pane === paneId && insertId === id}
+              onMount={view => mountPane(paneId, view)} onEditorKey={keys.keydown} />
+          </section>
+        })}
+        {keys.guide.length > 0 && <KeyboardGuide bindings={keys.bindings} prefix={keys.guide} select={keys.select} />}
+        {dropping && <div className="drop-target">ドロップして開く</div>}
+      </div>
     </div>
     <StatusBar tab={tab} workspace={workspace} />
     {notice && <div className="notice" role="status"><span>{notice}</span>
       <button className="icon-button" type="button" aria-label="通知を閉じる" onClick={() => setNotice('')}><X size={15} /></button>
     </div>}
+    {picker && <Suspense fallback={null}>
+      <Picker kind={picker} root={root} recent={recent} hidden={settings.hidden}
+        commands={menu.flatMap(group => group.items).filter(item => item.label !== 'コマンドパレット')}
+        onOpen={(hit: SearchHit) => void openEntry(hit.path, hit.line)}
+        onClose={() => { setPicker(null); requestAnimationFrame(() => focusEditor()) }} />
+    </Suspense>}
+    {shortcutSettings && <ShortcutSettings overrides={settings.bindings}
+      save={values => {
+        const bindings = validateBindings(values)
+        keys.cancel()
+        setSettings(current => ({ ...current, bindings }))
+        setShortcutSettings(false)
+        requestAnimationFrame(() => focusEditor())
+      }}
+      cancel={() => { setShortcutSettings(false); requestAnimationFrame(() => focusEditor()) }} />}
     {dialog && <ConfirmDialog spec={dialog} resolve={resolveDialog} />}
   </main>
 }

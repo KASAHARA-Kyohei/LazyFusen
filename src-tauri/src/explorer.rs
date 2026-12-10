@@ -1,0 +1,390 @@
+use crate::{background, files, Access, FileError, FileResult};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Serialize;
+use std::collections::HashSet;
+use std::fs::{self, OpenOptions};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager};
+use tempfile::tempdir_in;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    path: PathBuf,
+    name: String,
+    directory: bool,
+    hidden: bool,
+}
+
+pub fn hidden(name: &str, metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x2 != 0 {
+            return true;
+        }
+    }
+    let _ = metadata;
+    name.starts_with('.')
+}
+
+fn list(path: &Path, show_hidden: bool) -> FileResult<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_file() && !kind.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let hidden = hidden(&name, &metadata);
+        if show_hidden || !hidden {
+            entries.push(Entry {
+                path: entry.path(),
+                name,
+                directory: kind.is_dir(),
+                hidden,
+            });
+        }
+    }
+    entries.sort_unstable_by(|a, b| {
+        b.directory
+            .cmp(&a.directory)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+fn destination(directory: &Path, name: &str) -> FileResult<PathBuf> {
+    let mut parts = Path::new(name).components();
+    let single = matches!(parts.next(), Some(Component::Normal(value)) if value == name)
+        && parts.next().is_none();
+    let illegal = name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\'));
+    #[cfg(windows)]
+    let illegal = illegal
+        || name.ends_with([' ', '.'])
+        || name.contains([':', '<', '>', '"', '|', '?', '*'])
+        || is_windows_device(name);
+    if !single || illegal || name.trim().is_empty() {
+        return Err(FileError::new(
+            "invalid",
+            "ファイル名またはフォルダ名が無効です",
+        ));
+    }
+    Ok(directory.join(name))
+}
+
+#[cfg(windows)]
+fn is_windows_device(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|digit| {
+            matches!(
+                digit,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn rename_new(source: &Path, target: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(windows)]
+fn rename_new(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
+    let target: Vec<u16> = target.as_os_str().encode_wide().chain([0]).collect();
+    // Both buffers are NUL-terminated and stay alive through this synchronous call.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn copy_node(source: &Path, target: &Path) -> FileResult<()> {
+    let kind = fs::symlink_metadata(source)?.file_type();
+    if kind.is_dir() {
+        fs::create_dir(target)?;
+        for child in fs::read_dir(source)? {
+            let child = child?;
+            copy_node(&child.path(), &target.join(child.file_name()))?;
+        }
+        fs::set_permissions(target, fs::metadata(source)?.permissions())?;
+    } else if kind.is_file() {
+        fs::copy(source, target)?;
+    } else {
+        return Err(FileError::new(
+            "invalid",
+            "リンクや特殊ファイルを含む項目はコピーできません",
+        ));
+    }
+    Ok(())
+}
+
+fn copy_new(source: &Path, target: &Path) -> FileResult<()> {
+    if target.starts_with(source) {
+        return Err(FileError::new(
+            "invalid",
+            "コピー先に元のフォルダの中を指定できません",
+        ));
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| FileError::new("invalid", "コピー先が無効です"))?;
+    let staging = tempdir_in(parent)?;
+    let data = staging.path().join("item");
+    copy_node(source, &data)?;
+    rename_new(&data, target)?;
+    Ok(())
+}
+
+fn recycle(path: &Path) -> FileResult<()> {
+    trash::delete(path)
+        .map_err(|error| FileError::new("trash", format!("ごみ箱へ移動できませんでした。{error}")))
+}
+
+#[tauri::command]
+pub async fn list_directory(
+    app: AppHandle,
+    path: PathBuf,
+    show_hidden: bool,
+) -> FileResult<Vec<Entry>> {
+    background(move || list(&app.state::<Access>().check(&path)?, show_hidden)).await
+}
+
+#[tauri::command]
+pub async fn classify_paths(app: AppHandle, paths: Vec<PathBuf>) -> FileResult<Vec<Entry>> {
+    background(move || {
+        let access = app.state::<Access>();
+        Ok(paths
+            .into_iter()
+            .filter_map(|path| {
+                let path = access.check(&path).ok()?;
+                let directory = path.is_dir();
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                Some(Entry {
+                    path,
+                    name,
+                    directory,
+                    hidden: false,
+                })
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn edit_entry(
+    app: AppHandle,
+    action: String,
+    source: Option<PathBuf>,
+    directory: Option<PathBuf>,
+    name: Option<String>,
+) -> FileResult<Option<PathBuf>> {
+    background(move || {
+        let access = app.state::<Access>();
+        let files_lock = app.state::<Mutex<()>>();
+        let _guard = files_lock.lock().unwrap();
+        let directory = || -> FileResult<PathBuf> {
+            access.check(
+                directory
+                    .as_deref()
+                    .ok_or_else(|| FileError::new("invalid", "フォルダが指定されていません"))?,
+            )
+        };
+        let source = || -> FileResult<PathBuf> {
+            let path = source
+                .as_deref()
+                .ok_or_else(|| FileError::new("invalid", "項目が指定されていません"))?;
+            if fs::symlink_metadata(path)?.file_type().is_symlink() {
+                return Err(FileError::new(
+                    "invalid",
+                    "シンボリックリンクは操作できません",
+                ));
+            }
+            let path = access.check(path)?;
+            if access.folders.lock().unwrap().contains(&path) {
+                return Err(FileError::new(
+                    "invalid",
+                    "開いているルートフォルダはここから変更できません",
+                ));
+            }
+            Ok(path)
+        };
+        let name = name.as_deref().unwrap_or("");
+        match action.as_str() {
+            "file" | "folder" => {
+                let path = destination(&directory()?, name)?;
+                if action == "folder" {
+                    fs::create_dir(&path)?;
+                } else {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&path)?;
+                }
+                Ok(Some(path))
+            }
+            "rename" => {
+                let source = source()?;
+                let parent = source
+                    .parent()
+                    .ok_or_else(|| FileError::new("invalid", "名前を変更できません"))?;
+                let target = destination(parent, name)?;
+                if source != target {
+                    rename_new(&source, &target)?;
+                }
+                Ok(Some(target))
+            }
+            "trash" => {
+                recycle(&source()?)?;
+                Ok(None)
+            }
+            "copy" | "move" => {
+                let source = source()?;
+                let target = destination(&directory()?, name)?;
+                if action == "copy" {
+                    copy_new(&source, &target)?;
+                } else {
+                    match rename_new(&source, &target) {
+                        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+                            copy_new(&source, &target)?;
+                            recycle(&source).map_err(|e| {
+                                FileError::new(
+                                    "trash",
+                                    format!(
+                                        "コピーは完了しました。元の項目は残っています。{}",
+                                        e.message
+                                    ),
+                                )
+                            })?;
+                        }
+                        result => result?,
+                    }
+                }
+                Ok(Some(target))
+            }
+            _ => Err(FileError::new("invalid", "ファイル操作が無効です")),
+        }
+    })
+    .await
+}
+
+#[derive(Default)]
+pub struct WatchState(Mutex<Option<(RecommendedWatcher, HashSet<PathBuf>)>>);
+
+#[tauri::command]
+pub async fn watch_paths(app: AppHandle, paths: Vec<PathBuf>) -> FileResult<()> {
+    background(move || {
+        let state = app.state::<WatchState>();
+        let access = app.state::<Access>();
+        let paths: HashSet<_> = paths
+            .into_iter()
+            .filter_map(|path| {
+                let path = access.check(&path).ok()?;
+                if path.is_dir() {
+                    Some(path)
+                } else {
+                    path.parent().map(Path::to_path_buf)
+                }
+            })
+            .collect();
+        let mut state = state.0.lock().unwrap();
+        if state.is_none() {
+            let handle = app.clone();
+            let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+                if let Ok(event) = event {
+                    if event.need_rescan()
+                        || matches!(
+                            event.kind,
+                            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+                        )
+                    {
+                        let paths: Vec<_> = event
+                            .paths
+                            .iter()
+                            .map(|path| files::resolved_path(path).unwrap_or_else(|_| path.clone()))
+                            .collect();
+                        let _ = handle.emit_to("main", "disk-changed", paths);
+                    }
+                }
+            })
+            .map_err(|e| FileError::new("watch", e.to_string()))?;
+            *state = Some((watcher, HashSet::new()));
+        }
+        let (watcher, previous) = state.as_mut().unwrap();
+        for removed in previous.difference(&paths).cloned().collect::<Vec<_>>() {
+            let _ = watcher.unwatch(&removed);
+            previous.remove(&removed);
+        }
+        for added in paths.difference(previous).cloned().collect::<Vec<_>>() {
+            if watcher.watch(&added, RecursiveMode::NonRecursive).is_ok() {
+                previous.insert(added);
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_one_level_and_rejects_path_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("フォルダ")).unwrap();
+        fs::write(dir.path().join("フォルダ/本文.txt"), "日本語").unwrap();
+        fs::write(dir.path().join(".hidden"), "").unwrap();
+        assert_eq!(list(dir.path(), false).unwrap().len(), 1);
+        assert_eq!(list(dir.path(), true).unwrap().len(), 2);
+        assert!(destination(dir.path(), "../本文.txt").is_err());
+        assert!(destination(dir.path(), "フォルダ/本文.txt").is_err());
+    }
+
+    #[test]
+    fn staged_copy_and_rename_do_not_replace_existing_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("元");
+        let target = dir.path().join("先");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("本文.txt"), "日本語").unwrap();
+        copy_new(&source, &target).unwrap();
+        assert_eq!(
+            fs::read_to_string(target.join("本文.txt")).unwrap(),
+            "日本語"
+        );
+        assert!(copy_new(&source, &target).is_err());
+        assert!(copy_new(&source, &source.join("循環")).is_err());
+        assert!(rename_new(&source, &target).is_err());
+        assert!(source.is_dir());
+    }
+}

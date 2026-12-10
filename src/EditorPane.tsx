@@ -4,17 +4,18 @@ import { useLayoutEffect, useRef } from 'react'
 import { composing } from './editor'
 import type { ExAction, Workspace } from './editor'
 
-export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditorKey }: {
+export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditorKey, onMount }: {
   id: string
   workspace: Workspace
   activate: (view: EditorView) => void
   onEx: (action: ExAction) => void
+  onMount: (view: EditorView | null) => void
   autoInsert?: boolean
   onEditorKey?: (event: KeyboardEvent, view: EditorView) => boolean
 }) {
   const host = useRef<HTMLDivElement>(null)
-  const callbacks = useRef({ activate, onEx, onEditorKey, autoInsert })
-  callbacks.current = { activate, onEx, onEditorKey, autoInsert }
+  const callbacks = useRef({ activate, onEx, onEditorKey, autoInsert, onMount })
+  callbacks.current = { activate, onEx, onEditorKey, autoInsert, onMount }
   const editor = useRef<EditorView | null>(null)
 
   useLayoutEffect(() => {
@@ -25,9 +26,10 @@ export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditor
       dispatchTransactions: (transactions, origin) => workspace.update(origin, transactions),
     })
     editor.current = view
+    callbacks.current.onMount(view)
     const focus = () => callbacks.current.activate(view)
     const key = (event: KeyboardEvent) => {
-      if (composing(event)) {
+      if (composing(event) || view.compositionStarted) {
         // Keep the browser's native IME action and skip the Vim key handler.
         event.stopImmediatePropagation()
       } else if (callbacks.current.onEditorKey?.(event, view)) {
@@ -43,6 +45,7 @@ export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditor
       workspace.detach(view)
       view.destroy()
       editor.current = null
+      callbacks.current.onMount(null)
     }
   }, [workspace])
 
@@ -54,8 +57,7 @@ export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditor
       const cm = getCM(view)
       if (cm) Vim.handleKey(cm, 'i', 'user')
     }
-    view.focus()
-    callbacks.current.activate(view)
+    if (view.hasFocus) callbacks.current.activate(view)
   }, [id, workspace])
 
   return <div ref={host} className="editor-host" />

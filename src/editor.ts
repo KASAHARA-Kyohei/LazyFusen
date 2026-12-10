@@ -7,13 +7,13 @@ import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, h
 import { tags } from '@lezer/highlight'
 import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { detectLanguage, loadLanguage, plainText } from './languages'
-import { defaultFormat, fileName } from './native'
+import { defaultFormat, fileName, isDescendant } from './native'
 import type { Format, Opened } from './native'
 import type { Settings } from './settings'
 
 export type ExAction = 'save' | 'close' | 'saveClose' | 'discard'
 export type Mode = 'NORMAL' | 'INSERT' | 'VISUAL' | 'VISUAL LINE' | 'VISUAL BLOCK' | 'COMMAND' | 'REPLACE' | 'EDIT'
-export type Tab = { id: string; name: string; path: string | null; dirty: boolean; format: Format; language: string }
+export type Tab = { id: string; name: string; path: string | null; dirty: boolean; external?: boolean; format: Format; language: string }
 type Buffer = { tab: Tab; state: EditorState; saved: Text; savedFormat: Format; revision: string | null; large: boolean; autoLanguage: boolean }
 type Status = { mode: Mode; line: number; column: number; percent: number }
 
@@ -199,10 +199,50 @@ export class Workspace {
     const name = fileName(path)
     const language = buffer.autoLanguage ? detectLanguage(name) : buffer.tab.language
     this.updateTab(buffer, {
-      path, name, language,
+      path, name, language, external: false,
       dirty: !buffer.state.doc.eq(saved) || !sameFormat(buffer.tab.format, format),
     })
     this.configureSyntax(id)
+  }
+
+  markExternal(id: string, external: boolean) {
+    const buffer = this.buffers.get(id)
+    if (buffer && Boolean(buffer.tab.external) !== external) this.updateTab(buffer, { external })
+  }
+
+  reload(id: string, opened: Opened) {
+    const buffer = this.buffers.get(id)
+    if (!buffer || buffer.tab.dirty) return
+    const { text, format, revision } = opened
+    const head = Math.min(text.length, buffer.state.selection.main.head)
+    buffer.large = opened.bytes >= largeText
+    this.dispatch(id, {
+      changes: { from: 0, to: buffer.state.doc.length, insert: text },
+      selection: { anchor: head },
+      effects: options.reconfigure(optionExtensions(this.settings, buffer.large)),
+      annotations: Transaction.addToHistory.of(false),
+    })
+    this.updateTab(buffer, { format })
+    this.markSaved(id, opened.path, revision, buffer.state.doc, format)
+  }
+
+  relocate(source: string, target: string) {
+    for (const [id, buffer] of this.buffers) {
+      const oldPath = buffer.tab.path
+      if (!oldPath || !isDescendant(source, oldPath)) continue
+      const path = target + oldPath.slice(source.length)
+      const name = fileName(path)
+      const language = buffer.autoLanguage ? detectLanguage(name) : buffer.tab.language
+      this.updateTab(buffer, { path, name, language, external: false })
+      this.configureSyntax(id)
+    }
+  }
+
+  jump(id: string, line: number) {
+    const buffer = this.buffers.get(id)
+    if (!buffer) return
+    const position = buffer.state.doc.line(Math.min(buffer.state.doc.lines, Math.max(1, line))).from
+    this.dispatch(id, { selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: 'center' }) })
   }
 
   changeFormat(id: string, format: Format) {

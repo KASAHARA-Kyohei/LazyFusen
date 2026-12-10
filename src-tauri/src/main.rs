@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod explorer;
 mod files;
+mod search;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -152,6 +154,8 @@ fn grant_dropped(access: &Access, paths: &[PathBuf]) {
 fn main() {
     tauri::Builder::default()
         .manage(Access::default())
+        .manage(explorer::WatchState::default())
+        .manage(search::Searches::default())
         .manage(Mutex::new(()))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -171,7 +175,13 @@ fn main() {
             read_file,
             write_file,
             clipboard_read,
-            clipboard_write
+            clipboard_write,
+            explorer::list_directory,
+            explorer::classify_paths,
+            explorer::edit_entry,
+            explorer::watch_paths,
+            search::search_folder,
+            search::cancel_search
         ])
         .run(tauri::generate_context!())
         .expect("LazyFusenの起動に失敗しました");

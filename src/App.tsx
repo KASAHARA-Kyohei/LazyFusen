@@ -3,8 +3,8 @@ import { openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { listen, TauriEvent } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { Moon, PanelLeft, Plus, Sun, X } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Moon, PanelLeft, Pin, Plus, Sun, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import logo from '../assets/logo.svg'
 import { keyboardChord, validateBindings, validateExAliases } from './bindings'
 import type { Shortcut } from './bindings'
@@ -76,6 +76,7 @@ function StatusBar({ workspace, tab }: { workspace: Workspace; tab: Tab | undefi
 
 export function App() {
   const [settings, setSettings] = useState(readSettings)
+  const [pinPending, setPinPending] = useState(() => desktop && settings.alwaysOnTop)
   const [notice, setNotice] = useState('')
   const [dialog, setDialog] = useState<DialogSpec | null>(null)
   const dialogResolver = useRef<((value: { choice: string; input?: string }) => void) | null>(null)
@@ -183,6 +184,27 @@ export function App() {
 
   function notify(error: unknown) { setNotice(nativeError(error).message) }
 
+  async function changeWindowPin(pinned: boolean, restoring = false) {
+    setPinPending(true)
+    try {
+      await native('set_window_pinned', { pinned })
+      setSettings(current => current.alwaysOnTop === pinned ? current : { ...current, alwaysOnTop: pinned })
+    } catch (error) {
+      if (restoring) setSettings(current => ({ ...current, alwaysOnTop: false }))
+      notify(error)
+    } finally {
+      setPinPending(false)
+    }
+  }
+
+  const restoreWindowPin = useEffectEvent(() => {
+    if (settings.alwaysOnTop) void changeWindowPin(true, true)
+  })
+
+  function toggleWindowPin() {
+    if (!pinPending) void changeWindowPin(!settings.alwaysOnTop)
+  }
+
   function ask(spec: DialogSpec) {
     if (dialogResolver.current) return Promise.resolve({ choice: 'cancel' } as { choice: string; input?: string })
     return new Promise<{ choice: string; input?: string }>(resolve => {
@@ -272,6 +294,7 @@ export function App() {
 
   useEffect(() => {
     if (!desktop) return
+    restoreWindowPin()
     let disposed = false
     const cleanup: (() => void)[] = []
     const subscribe = (registration: Promise<() => void>) => registration.then(stop => {
@@ -690,6 +713,7 @@ export function App() {
     ] },
     { title: '表示', items: [
       { label: 'エクスプローラー', checked: explorerVisible, run: toggleExplorer },
+      ...(desktop ? [{ label: '常に手前に表示', checked: settings.alwaysOnTop, disabled: pinPending, run: toggleWindowPin }] : []),
       { label: '上下に分割', run: () => split('horizontal') },
       { label: '左右に分割', run: () => split('vertical') },
       ...(layout.split ? [{ label: '分割を解除', run: closeSplit }] : []),
@@ -753,6 +777,9 @@ export function App() {
       <div className="brand"><img src={logo} alt="" /><strong>LazyFusen</strong></div>
       <MenuBar groups={menu} />
       <span className="toolbar-spacer" />
+      {desktop && <button className="icon-button" type="button" aria-label="常に手前に表示"
+        title={settings.alwaysOnTop ? '前面固定を解除' : '常に手前に表示'}
+        aria-pressed={settings.alwaysOnTop} disabled={pinPending} onClick={toggleWindowPin}><Pin size={15} /></button>}
       <button className="icon-button theme-button" type="button" title="テーマを切り替え" aria-label="テーマを切り替え" onClick={toggleTheme}>
         {settings.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
       </button>

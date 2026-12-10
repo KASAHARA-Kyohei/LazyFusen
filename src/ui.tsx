@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import type { FormEvent, PointerEvent, ReactNode } from 'react'
 import type { Tab } from './editor'
 
-export type MenuItem = { label: string; shortcut?: string; run: () => void; checked?: boolean }
+export type MenuItem = { label: string; shortcut?: string; run: () => void; checked?: boolean; disabled?: boolean }
 export type MenuGroup = { title: string; items: MenuItem[] }
 
 export function MenuBar({ groups }: { groups: MenuGroup[] }) {
@@ -34,7 +34,7 @@ export function MenuBar({ groups }: { groups: MenuGroup[] }) {
     {groups.map(group => <details key={group.title} name="main-menu">
       <summary>{group.title}</summary>
       <div className="menu-list">
-        {group.items.map(item => <button key={item.label} type="button" onClick={event => {
+        {group.items.map(item => <button key={item.label} type="button" disabled={item.disabled} aria-pressed={item.checked} onClick={event => {
           event.currentTarget.closest('details')?.removeAttribute('open')
           item.run()
         }}>

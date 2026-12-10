@@ -13,12 +13,13 @@ export type Settings = {
   exAliases: ExAliases
   hidden: boolean
   autoSave: boolean
+  alwaysOnTop: boolean
 }
 
 export const cursorAnimationMaxMs = 160
 export const scrollAnimationMaxMs = 320
 
-export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false }
+export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false }
 
 function readDuration(value: unknown, fallback: number, maximum: number) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -34,6 +35,7 @@ export function readSettings(): Settings {
       ...value,
       cursorAnimationMs: readDuration(value.cursorAnimationMs, defaults.cursorAnimationMs, cursorAnimationMaxMs),
       scrollAnimationMs: readDuration(value.scrollAnimationMs, defaults.scrollAnimationMs, scrollAnimationMaxMs),
+      alwaysOnTop: value.alwaysOnTop === true,
       bindings: validateBindings(value.bindings ?? {}),
       exAliases: validateExAliases(value.exAliases ?? {}),
     }

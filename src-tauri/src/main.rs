@@ -5,6 +5,7 @@ mod files;
 mod launch;
 mod search;
 mod session;
+mod window_pin;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -173,6 +174,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.manage(window_pin::OriginalWindowState::default());
             if let Some(window) = app.get_webview_window("main") {
                 session::restore_window(app.handle(), &window);
                 window.show()?;
@@ -216,7 +219,8 @@ fn main() {
             session::save_session,
             session::app_ready,
             session::app_metrics,
-            session::close_app
+            session::close_app,
+            window_pin::set_window_pinned
         ])
         .build(tauri::generate_context!())
         .expect("LazyFusenの起動に失敗しました");

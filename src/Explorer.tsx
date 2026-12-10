@@ -1,19 +1,23 @@
 import { ChevronDown, ChevronRight, CircleHelp, FileCode2, FileJson2, FileText, Folder, FolderOpen, FolderSearch, Plus, RefreshCw, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { composing } from './editor'
 import { detectLanguage } from './languages'
-import { editEntry, fileName, isDescendant, listDirectory, parentPaths, relativePath, writeClipboard } from './native'
+import { editEntry, fileName, isDescendant, listDirectory, nativeError, parentPaths, relativePath, writeClipboard } from './native'
 import type { Entry } from './native'
 import { treeActionByKey, treeBindings } from './treeBindings'
 import type { DialogSpec } from './ui'
 
 type Row = Entry & { depth: number; parent: string }
 type Split = 'horizontal' | 'vertical'
-type FileAction = 'create' | 'directory' | 'rename' | 'basename' | 'trash' | 'copy' | 'move' | 'paste'
+export type CreationRequest = { action: 'create' | 'directory'; initial?: string }
+type FileAction = CreationRequest['action'] | 'rename' | 'basename' | 'trash' | 'copy' | 'move' | 'paste'
 type ExplorerProps = {
   root: string | null; activePath?: string | null; hidden: boolean; diskVersion: number; width: number
-  onOpenFolder: () => void; onOpenFile: (path: string, split?: Split) => void; onFind: () => void
+  pendingCreation?: CreationRequest
+  onCreationStarted: () => void
+  onRootUnavailable: (path: string) => void
+  onOpenFolder: (creation?: CreationRequest) => void; onOpenFile: (path: string, split?: Split) => void; onFind: () => void
   onClose: () => void; onToggleHidden: () => void; onFocusTarget: (target: HTMLElement | null) => void
   onWatch: (paths: string[]) => void; onMove: (source: string, target: string) => void
   onWidth: (width: number) => void; onError: (error: unknown) => void
@@ -45,7 +49,8 @@ function expandParents(expanded: string[], root: string, path: string) {
   return parents.length ? [...expanded, ...parents] : expanded
 }
 
-export default function Explorer({ root, activePath, hidden, diskVersion, width, onOpenFolder, onOpenFile, onFind,
+export default function Explorer({ root, activePath, hidden, diskVersion, width, pendingCreation, onCreationStarted,
+  onRootUnavailable, onOpenFolder, onOpenFile, onFind,
   onClose, onToggleHidden, onFocusTarget, onWatch, onMove, onWidth, onError, ask }: ExplorerProps) {
   const [children, setChildren] = useState<Record<string, Entry[]>>({})
   const [expanded, setExpanded] = useState<string[]>([])
@@ -71,6 +76,8 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
 
   function reload() { setReloadCount(version => version + 1) }
 
+  const rootUnavailable = useEffectEvent(onRootUnavailable)
+
   useEffect(() => {
     if (!root) return
     let disposed = false
@@ -82,8 +89,10 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
       const absent: string[] = []
       for (const [index, result] of listed.entries()) {
         if (result.status === 'fulfilled') next[paths[index]] = result.value
-        else if (index === 0) onErrorRef.current(result.reason)
-        else absent.push(paths[index])
+        else if (index === 0) {
+          if (nativeError(result.reason).kind === 'directory-unavailable') rootUnavailable(root)
+          onErrorRef.current(result.reason)
+        } else absent.push(paths[index])
       }
       const focused = document.activeElement
       const focusedPath = focused instanceof HTMLElement && tree.current?.contains(focused) ? focused.dataset.path : undefined
@@ -187,13 +196,14 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
     })
   }
 
-  async function change(action: FileAction, row?: Row) {
+  async function change(action: FileAction, row?: Row, initial?: string) {
     if (!root || busy.current) return
     busy.current = true
     let restore = row?.path ?? null
     let changed = false
+    let draft = initial
+    const directory = row ? (row.directory ? row.path : row.parent) : root
     try {
-      const directory = row ? (row.directory ? row.path : row.parent) : root
       let target: string | null = null
       switch (action) {
         case 'create':
@@ -202,10 +212,12 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
           const response = await ask({
             title: folder ? '新規フォルダ' : '新規ファイル',
             message: folder ? directory : `${directory} に作成します。名前の末尾に / を付けるとフォルダを作成します。`,
-            input: { label: '名前', required: true, placeholder: folder ? '資料' : 'メモ.md' },
+            input: { label: '名前', required: true, placeholder: folder ? '資料' : 'メモ.md',
+              initial: draft, selectTo: draft?.length },
             choices: [cancel, { value: 'apply', label: '作成', primary: true }],
           })
           if (response.choice !== 'apply' || !response.input) return
+          draft = response.input
           const folderPath = folder || /[/\\\\]$/.test(response.input)
           target = await editEntry(folderPath ? 'folder' : 'file', { directory, name: response.input.replace(/[/\\\\]+$/, '') })
           break
@@ -272,8 +284,14 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
         setExpanded(current => expandParents(current, root, target))
         changed = true
       }
-    } catch (error) { onError(error) }
-    finally {
+    } catch (error) {
+      onError(error)
+      if (nativeError(error).kind === 'directory-unavailable') {
+        if (directory === root) onRootUnavailable(root)
+        else reload()
+        if (action === 'create' || action === 'directory') onOpenFolder({ action, initial: draft })
+      }
+    } finally {
       busy.current = false
       if (changed) {
         focusAfterLoad.current = { path: restore }
@@ -281,6 +299,14 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
       } else setFocusRequest({ path: restore })
     }
   }
+
+  const beginCreation = useEffectEvent((request: CreationRequest) => {
+    onCreationStarted()
+    void change(request.action, undefined, request.initial)
+  })
+  useEffect(() => {
+    if (root && pendingCreation) beginCreation(pendingCreation)
+  }, [root, pendingCreation])
 
   async function showHelp() {
     await ask({
@@ -300,53 +326,51 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
     const action = treeActionByKey.get(event.key)
     if (!action) return
     const inTree = tree.current?.contains(event.target as Node)
-    if (!inTree && action !== 'close' && action !== 'help') {
-      const needsFolder = action === 'create' || action === 'directory' || action === 'search'
-      if (root || !needsFolder) return
-      onOpenFolder()
-    } else {
-      const row = current
-      const entry = row?.path === root ? undefined : row
-      const index = row ? rows.indexOf(row) : -1
-      switch (action) {
-        case 'down':
-        case 'up': {
-          const offset = action === 'down' ? 1 : -1
-          const next = rows[Math.max(0, Math.min(rows.length - 1, index + offset))]
-          if (next) select(next.path)
-          break
-        }
-        case 'collapse': if (row) collapse(row); break
-        case 'enter': if (row) enter(row); break
-        case 'create':
-        case 'directory':
-        case 'rename':
-        case 'basename':
-        case 'trash':
-        case 'copy':
-        case 'move':
-        case 'paste': void change(action, entry); break
-        case 'yank':
-        case 'cut': if (entry) setClip({ row: entry, cut: action === 'cut' }); break
-        case 'path': if (row) void writeClipboard(row.path).catch(onError); break
-        case 'search': onFind(); break
-        case 'horizontal':
-        case 'vertical': if (row) enter(row, action); break
-        case 'collapseAll':
-          setExpanded([])
-          if (root) select(root)
-          break
-        case 'refresh': reload(); break
-        case 'hidden': onToggleHidden(); break
-        case 'menu':
-          if (row) {
-            const rect = byPath.current.get(row.path)?.getBoundingClientRect()
-            context(rect?.right ?? width, rect?.top ?? 90, entry)
-          }
-          break
-        case 'close': onClose(); break
-        case 'help': void showHelp(); break
+    if (!inTree && !['close', 'help', 'create', 'directory', 'search'].includes(action)) return
+    const row = current
+    const entry = row?.path === root ? undefined : row
+    const index = row ? rows.indexOf(row) : -1
+    switch (action) {
+      case 'down':
+      case 'up': {
+        const offset = action === 'down' ? 1 : -1
+        const next = rows[Math.max(0, Math.min(rows.length - 1, index + offset))]
+        if (next) select(next.path)
+        break
       }
+      case 'collapse': if (row) collapse(row); break
+      case 'enter': if (row) enter(row); break
+      case 'create':
+      case 'directory':
+        if (root) void change(action, entry)
+        else onOpenFolder({ action })
+        break
+      case 'rename':
+      case 'basename':
+      case 'trash':
+      case 'copy':
+      case 'move':
+      case 'paste': void change(action, entry); break
+      case 'yank':
+      case 'cut': if (entry) setClip({ row: entry, cut: action === 'cut' }); break
+      case 'path': if (row) void writeClipboard(row.path).catch(onError); break
+      case 'search': onFind(); break
+      case 'horizontal':
+      case 'vertical': if (row) enter(row, action); break
+      case 'collapseAll':
+        setExpanded([])
+        if (root) select(root)
+        break
+      case 'refresh': reload(); break
+      case 'hidden': onToggleHidden(); break
+      case 'menu':
+        if (row) {
+          const rect = byPath.current.get(row.path)?.getBoundingClientRect()
+          context(rect?.right ?? width, rect?.top ?? 90, entry)
+        }
+        break
+      case 'close': onClose(); break
+      case 'help': void showHelp(); break
     }
     event.preventDefault()
     event.stopPropagation()
@@ -369,7 +393,7 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
   return <aside className="explorer select-none" style={{ width }} onKeyDown={keydown} aria-label="エクスプローラー">
     <div className="explorer-head">
       <span>エクスプローラー</span>
-      <button type="button" className="icon-button" title="フォルダを開く" aria-label="フォルダを開く" onClick={onOpenFolder}><FolderSearch size={15} /></button>
+      <button type="button" className="icon-button" title="フォルダを開く" aria-label="フォルダを開く" onClick={() => onOpenFolder()}><FolderSearch size={15} /></button>
       {root && <button type="button" className="icon-button" title="新規ファイル (a)" aria-label="新規ファイル" onClick={() => void change('create', current?.path === root ? undefined : current)}><Plus size={15} /></button>}
       {root && <button type="button" className="icon-button" title="再読み込み (R)" aria-label="再読み込み" onClick={reload}><RefreshCw size={14} /></button>}
       <button type="button" className="icon-button" title="キー操作一覧 (?)" aria-label="キー操作一覧" onClick={() => void showHelp()}><CircleHelp size={14} /></button>
@@ -411,7 +435,7 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
       {clip && <p className="tree-clipboard" role="status" title={clip.row.path}>
         {clip.cut ? '切り取り' : 'コピー'}済み <span>{clip.row.name}</span> <kbd>p</kbd>
       </p>}
-    </> : <div className="tree-start"><button type="button" ref={start} onClick={onOpenFolder}><FolderOpen size={16} /> フォルダを開く…</button></div>}
+    </> : <div className="tree-start"><button type="button" ref={start} onClick={() => onOpenFolder()}><FolderOpen size={16} /> フォルダを開く…</button></div>}
     {menu && <div className="menu-list tree-menu" role="menu" aria-label="項目操作" ref={contextMenu}
       style={{ left: menu.x, top: menu.y }} onKeyDown={event => {
         if (event.key === 'Escape') {

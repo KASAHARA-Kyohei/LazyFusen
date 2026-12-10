@@ -167,6 +167,29 @@ fn remember_path(access: &Access, path: &Path, directory: bool) -> bool {
     true
 }
 
+fn restore_access(session: &mut Session, access: &Access) -> bool {
+    let unavailable_root = session
+        .root
+        .as_ref()
+        .is_some_and(|path| !path.is_dir() || !remember_path(access, path, true));
+    if unavailable_root {
+        session.root = None;
+    }
+    session
+        .recent
+        .retain(|path| remember_path(access, path, false));
+    for tab in &mut session.tabs {
+        if tab
+            .path
+            .as_ref()
+            .is_some_and(|path| !remember_path(access, path, false))
+        {
+            tab.path = None;
+        }
+    }
+    unavailable_root
+}
+
 #[tauri::command]
 pub async fn load_session(app: AppHandle) -> FileResult<Restore> {
     background(move || {
@@ -175,20 +198,10 @@ pub async fn load_session(app: AppHandle) -> FileResult<Restore> {
         let mut recovered = recover(&data_directory(&app)?)?;
         if let Some(session) = &mut recovered.session {
             let access = app.state::<Access>();
-            if let Some(path) = &session.root {
-                if !remember_path(&access, path, true) {
-                    session.root = None;
-                }
-            }
-            session
-                .recent
-                .retain(|path| remember_path(&access, path, false));
-            for tab in &mut session.tabs {
-                if let Some(path) = &tab.path {
-                    if !remember_path(&access, path, false) {
-                        tab.path = None;
-                    }
-                }
+            if restore_access(session, &access) {
+                recovered.warning = Some(
+                    "前回のフォルダが見つかりません。エクスプローラーで開き直してください。".into(),
+                );
             }
         }
         Ok(recovered)
@@ -346,6 +359,51 @@ mod tests {
             .file_name()
             .to_string_lossy()
             .starts_with("session-unreadable")));
+    }
+
+    #[test]
+    fn drops_an_unavailable_root_and_keeps_the_editing_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = fs::canonicalize(temp.path()).unwrap();
+        let root = dir.join("削除済み").join("作業フォルダ");
+        let file = root.join("未保存.txt");
+        let format = files::Format {
+            encoding: files::Encoding::Utf8,
+            ending: files::Ending::Lf,
+        };
+        let mut session = Session {
+            version: 1,
+            tabs: vec![SavedTab {
+                path: Some(file.clone()),
+                name: "未保存.txt".into(),
+                format,
+                saved_format: format,
+                language: "Plain Text".into(),
+                auto_language: true,
+                revision: None,
+                text: Some("保持する編集内容".into()),
+                dirty: true,
+                anchor: 2,
+                head: 2,
+            }],
+            primary: 0,
+            secondary: None,
+            active_secondary: false,
+            split: None,
+            root: Some(root.clone()),
+            recent: Vec::new(),
+            explorer: true,
+            explorer_width: 240,
+        };
+        let access = Access::default();
+        assert!(restore_access(&mut session, &access));
+        assert!(session.root.is_none());
+        assert!(session.explorer);
+        assert_eq!(session.tabs[0].path.as_ref(), Some(&file));
+        assert_eq!(session.tabs[0].text.as_deref(), Some("保持する編集内容"));
+        assert_eq!(session.tabs[0].head, 2);
+        assert!(access.permits(&file));
+        assert!(!access.permits(&root.join("別のファイル.txt")));
     }
 
     #[test]

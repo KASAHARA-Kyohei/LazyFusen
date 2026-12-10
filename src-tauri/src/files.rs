@@ -29,6 +29,7 @@ impl From<io::Error> for FileError {
     fn from(error: io::Error) -> Self {
         let kind = match error.kind() {
             io::ErrorKind::NotFound => "missing",
+            io::ErrorKind::NotADirectory => "not-directory",
             io::ErrorKind::AlreadyExists => "exists",
             _ => "io",
         };

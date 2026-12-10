@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tempfile::tempdir_in;
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     path: PathBuf,
@@ -41,9 +41,44 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+fn unavailable_directory(path: &Path) -> FileError {
+    FileError::new(
+        "directory-unavailable",
+        format!(
+            "フォルダが見つかりません。開き直してください。 {}",
+            path.display()
+        ),
+    )
+}
+
+fn directory_error(path: &Path, error: FileError) -> FileError {
+    if matches!(error.kind, "missing" | "not-directory") {
+        unavailable_directory(path)
+    } else {
+        error
+    }
+}
+
+fn require_directory(path: &Path) -> FileResult<()> {
+    let metadata = fs::metadata(path).map_err(|error| directory_error(path, error.into()))?;
+    if !metadata.is_dir() {
+        return Err(unavailable_directory(path));
+    }
+    Ok(())
+}
+
+fn checked_directory(access: &Access, path: &Path) -> FileResult<PathBuf> {
+    let path = access
+        .check(path)
+        .map_err(|error| directory_error(path, error))?;
+    require_directory(&path)?;
+    Ok(path)
+}
+
 fn list(path: &Path, show_hidden: bool) -> FileResult<Vec<Entry>> {
     let mut entries = Vec::new();
-    for entry in fs::read_dir(path)? {
+    let directory = fs::read_dir(path).map_err(|error| directory_error(path, error.into()))?;
+    for entry in directory {
         let entry = entry?;
         let Ok(kind) = entry.file_type() else {
             continue;
@@ -252,7 +287,13 @@ pub async fn list_directory(
     path: PathBuf,
     show_hidden: bool,
 ) -> FileResult<Vec<Entry>> {
-    background(move || list(&app.state::<Access>().check(&path)?, show_hidden)).await
+    background(move || {
+        list(
+            &checked_directory(&app.state::<Access>(), &path)?,
+            show_hidden,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -293,7 +334,8 @@ pub async fn edit_entry(
         let files_lock = app.state::<Mutex<()>>();
         let _guard = files_lock.lock().unwrap();
         let directory = || -> FileResult<PathBuf> {
-            access.check(
+            checked_directory(
+                &access,
                 directory
                     .as_deref()
                     .ok_or_else(|| FileError::new("invalid", "フォルダが指定されていません"))?,
@@ -320,7 +362,16 @@ pub async fn edit_entry(
         };
         let name = name.as_deref().unwrap_or("");
         match action.as_str() {
-            "file" | "folder" => Ok(Some(create_entry(&directory()?, name, action == "folder")?)),
+            "file" | "folder" => {
+                let base = directory()?;
+                let target = create_entry(&base, name, action == "folder").map_err(|error| {
+                    match error.kind {
+                        "missing" | "not-directory" => directory_error(&base, error),
+                        _ => error,
+                    }
+                })?;
+                Ok(Some(target))
+            }
             "rename" => {
                 let source = source()?;
                 let parent = source
@@ -439,6 +490,36 @@ pub async fn watch_paths(app: AppHandle, paths: Vec<PathBuf>) -> FileResult<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_a_removed_or_replaced_explorer_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("作業フォルダ");
+        fs::create_dir(&folder).unwrap();
+        let access = Access::default();
+        let granted = access.grant(&folder).unwrap();
+        assert_eq!(checked_directory(&access, &granted).unwrap(), granted);
+
+        fs::remove_dir(&granted).unwrap();
+        let lookup = checked_directory(&access, &granted).unwrap_err();
+        assert_eq!(lookup.kind, "directory-unavailable");
+        assert_eq!(
+            list(&granted, false).unwrap_err().kind,
+            "directory-unavailable"
+        );
+        assert_eq!(
+            checked_directory(&access, &granted.join("下書き"))
+                .unwrap_err()
+                .kind,
+            "directory-unavailable"
+        );
+        fs::write(&granted, "外部のファイル").unwrap();
+        assert_eq!(
+            checked_directory(&access, &granted).unwrap_err().kind,
+            "directory-unavailable"
+        );
+        assert_eq!(fs::read_to_string(&granted).unwrap(), "外部のファイル");
+    }
 
     #[test]
     fn creates_nested_japanese_paths_without_overwriting() {

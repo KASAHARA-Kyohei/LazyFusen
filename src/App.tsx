@@ -16,6 +16,7 @@ import { languageNames } from './languages'
 import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeClipboard, writeFile } from './native'
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
+import type { CreationRequest } from './Explorer'
 import { cursorAnimationMaxMs, persistSettings, readSettings, scrollAnimationMaxMs } from './settings'
 import { BackupQueue } from './session'
 import type { Restore, SavedSession } from './session'
@@ -78,6 +79,7 @@ export function App() {
   const tabs = useSyncExternalStore(workspace.subscribeTabs, workspace.getTabs)
   const [insertId, setInsertId] = useState<string | null>(active)
   const [root, setRoot] = useState<string | null>(null)
+  const [pendingCreation, setPendingCreation] = useState<(CreationRequest & { path: string }) | null>(null)
   const [recent, setRecent] = useState<string[]>([])
   const [explorer, setExplorer] = useState(false)
   const [explorerWidth, setExplorerWidth] = useState(240)
@@ -294,7 +296,7 @@ export function App() {
           }
           setRoot(current => current ?? session.root)
           setRecent(current => [...new Set([...current, ...session.recent])].slice(0, 60))
-          setExplorer(current => current || session.explorer && Boolean(session.root))
+          setExplorer(current => current || session.explorer)
           setExplorerWidth(width => width === 240 ? Math.min(460, Math.max(175, session.explorerWidth)) : width)
         }
       } catch (error) {
@@ -550,6 +552,17 @@ export function App() {
     finally { operation.current = false }
   }
 
+  async function chooseExplorerFolder(creation?: CreationRequest) {
+    const path = await chooseFolder()
+    if (path && creation) setPendingCreation({ ...creation, path })
+  }
+
+  function clearMissingRoot(path: string) {
+    if (root !== path) return
+    if (document.activeElement?.closest('.explorer')) focusExplorerOnMount.current = true
+    setRoot(current => current === path ? null : current)
+  }
+
   function toggleExplorer() {
     focusExplorerOnMount.current = !explorer
     setExplorer(!explorer)
@@ -728,7 +741,9 @@ export function App() {
       {explorer && <Suspense fallback={null}>
         <Explorer key={root} root={root} activePath={tab?.path} hidden={settings.hidden} diskVersion={diskVersion}
           width={explorerWidth} onFocusTarget={registerExplorerTarget} onWatch={setExpandedWatches} onError={notify} ask={ask}
-          onOpenFolder={() => void chooseFolder()} onOpenFile={(path, axis) => void openEntry(path, null, axis)}
+          pendingCreation={pendingCreation?.path === root ? pendingCreation : undefined}
+          onCreationStarted={() => setPendingCreation(null)} onRootUnavailable={clearMissingRoot}
+          onOpenFolder={creation => void chooseExplorerFolder(creation)} onOpenFile={(path, axis) => void openEntry(path, null, axis)}
           onFind={() => void showPicker('files', true)}
           onClose={toggleExplorer} onToggleHidden={() => setSettings(current => ({ ...current, hidden: !current.hidden }))}
           onWidth={width => setExplorerWidth(Math.round(Math.min(460, Math.max(175, Math.min(window.innerWidth - 240, width)))))}

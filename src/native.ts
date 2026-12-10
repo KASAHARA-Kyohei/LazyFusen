@@ -22,6 +22,21 @@ function separator(path: string) {
 export const fileName = (path: string) => path.split(separator(path)).filter(Boolean).at(-1) ?? path
 export const desktop = isTauri()
 
+export function relativePath(root: string, path: string) {
+  const sep = separator(root)
+  return path.slice(root.length).split(sep).filter(Boolean).join('/')
+}
+
+export function parentPaths(root: string, path: string) {
+  const sep = separator(root)
+  const parts = relativePath(root, path).split('/').filter(Boolean).slice(0, -1)
+  let prefix = root.endsWith(sep) ? root.slice(0, -1) : root
+  return parts.map(part => { prefix += sep + part; return prefix })
+}
+
+export const writeClipboard = (text: string) =>
+  desktop ? native<void>('clipboard_write', { text }) : navigator.clipboard.writeText(text)
+
 export function nativeError(error: unknown): NativeError {
   if (typeof error === 'object' && error !== null && 'kind' in error && 'message' in error
     && typeof error.kind === 'string' && typeof error.message === 'string') {

@@ -13,7 +13,7 @@ import { EditorPane } from './EditorPane'
 import { composing, Workspace } from './editor'
 import type { ExAction, Tab } from './editor'
 import { languageNames } from './languages'
-import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeFile } from './native'
+import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeClipboard, writeFile } from './native'
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
 import { persistSettings, readSettings } from './settings'
@@ -79,6 +79,7 @@ export function App() {
   const [expandedWatches, setExpandedWatches] = useState<string[]>([])
   const [diskVersion, setDiskVersion] = useState(0)
   const [picker, setPicker] = useState<PickerKind | null>(null)
+  const pickerFromExplorer = useRef(false)
   const [shortcutSettings, setShortcutSettings] = useState(false)
   const [restored, setRestored] = useState(!desktop)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
@@ -190,10 +191,11 @@ export function App() {
     setRecent(current => [path, ...current.filter(item => item !== path)].slice(0, 60))
   }
 
-  async function openEntry(path: string, line: number | null = null) {
+  async function openEntry(path: string, line: number | null = null, axis?: NonNullable<Layout['split']>) {
     const id = await openPath(path)
     if (id) {
-      activate(id)
+      if (axis) split(axis, id)
+      else activate(id)
       const canonical = workspace.getBuffer(id)?.tab.path
       if (canonical) remember(canonical)
       if (line) workspace.jump(id, line)
@@ -504,8 +506,7 @@ export function App() {
       } else {
         const text = state.selection.ranges.map(range => state.sliceDoc(range.from, range.to)).join('\n')
         if (!text) return
-        if (desktop) await native('clipboard_write', { text })
-        else await navigator.clipboard.writeText(text)
+        await writeClipboard(text)
         if (kind === 'cut' && view.state === state) view.dispatch(state.replaceSelection(''))
       }
       view.focus()
@@ -541,15 +542,16 @@ export function App() {
     if (explorer) focusEditor()
   }
 
-  async function showPicker(kind: PickerKind) {
+  async function showPicker(kind: PickerKind, fromExplorer = false) {
     if ((kind === 'files' || kind === 'grep') && !root && !(await chooseFolder(false))) return
+    pickerFromExplorer.current = fromExplorer
     setPicker(kind)
   }
 
-  function split(axis: NonNullable<Layout['split']>) {
+  function split(axis: NonNullable<Layout['split']>, id?: string) {
     const alternative = tabs.find(item => item.id !== active)?.id
     pendingFocus.current = 'secondary'
-    setLayout(current => ({ ...current, split: axis, secondary: current.secondary ?? alternative ?? current.primary, pane: 'secondary' }))
+    setLayout(current => ({ ...current, split: axis, secondary: id ?? current.secondary ?? alternative ?? current.primary, pane: 'secondary' }))
     setInsertId(null)
   }
 
@@ -710,7 +712,8 @@ export function App() {
       {explorer && <Suspense fallback={null}>
         <Explorer key={root} root={root} activePath={tab?.path} hidden={settings.hidden} diskVersion={diskVersion}
           width={explorerWidth} onFocusTarget={registerExplorerTarget} onWatch={setExpandedWatches} onError={notify} ask={ask}
-          onOpenFolder={() => void chooseFolder()} onOpenFile={path => void openEntry(path)}
+          onOpenFolder={() => void chooseFolder()} onOpenFile={(path, axis) => void openEntry(path, null, axis)}
+          onFind={() => void showPicker('files', true)}
           onClose={toggleExplorer} onToggleHidden={() => setSettings(current => ({ ...current, hidden: !current.hidden }))}
           onWidth={width => setExplorerWidth(Math.round(Math.min(460, Math.max(175, Math.min(window.innerWidth - 240, width)))))}
           onMove={movePath} />
@@ -743,7 +746,14 @@ export function App() {
       <Picker kind={picker} root={root} recent={recent} hidden={settings.hidden}
         commands={menu.flatMap(group => group.items).filter(item => item.label !== 'コマンドパレット')}
         onOpen={(hit: SearchHit) => void openEntry(hit.path, hit.line)}
-        onClose={() => { setPicker(null); requestAnimationFrame(() => focusEditor()) }} />
+        onClose={accepted => {
+          const fromExplorer = pickerFromExplorer.current
+          pickerFromExplorer.current = false
+          setPicker(null)
+          if (fromExplorer) {
+            if (!accepted) requestAnimationFrame(() => explorerTarget.current?.focus())
+          } else requestAnimationFrame(() => focusEditor())
+        }} />
     </Suspense>}
     {metrics && <Modal title="パフォーマンス" cancel={() => setMetrics(null)}>
       <div className="dialog-body">

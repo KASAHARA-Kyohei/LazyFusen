@@ -1,22 +1,27 @@
-import { ChevronDown, ChevronRight, FileCode2, FileJson2, FileText, Folder, FolderOpen, FolderSearch, Plus, RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, CircleHelp, FileCode2, FileJson2, FileText, Folder, FolderOpen, FolderSearch, Plus, RefreshCw, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { composing } from './editor'
 import { detectLanguage } from './languages'
-import { editEntry, fileName, isDescendant, listDirectory } from './native'
+import { editEntry, fileName, isDescendant, listDirectory, parentPaths, relativePath, writeClipboard } from './native'
 import type { Entry } from './native'
+import { treeActionByKey, treeBindings } from './treeBindings'
 import type { DialogSpec } from './ui'
 
 type Row = Entry & { depth: number; parent: string }
+type Split = 'horizontal' | 'vertical'
+type FileAction = 'create' | 'directory' | 'rename' | 'basename' | 'trash' | 'copy' | 'move' | 'paste'
 type ExplorerProps = {
   root: string | null; activePath?: string | null; hidden: boolean; diskVersion: number; width: number
-  onOpenFolder: () => void; onOpenFile: (path: string) => void; onClose: () => void; onToggleHidden: () => void
-  onFocusTarget: (target: HTMLElement | null) => void
+  onOpenFolder: () => void; onOpenFile: (path: string, split?: Split) => void; onFind: () => void
+  onClose: () => void; onToggleHidden: () => void; onFocusTarget: (target: HTMLElement | null) => void
   onWatch: (paths: string[]) => void; onMove: (source: string, target: string) => void
   onWidth: (width: number) => void; onError: (error: unknown) => void
   ask: (spec: DialogSpec) => Promise<{ choice: string; input?: string }>
 }
 
 const cancel = { value: 'cancel', label: 'キャンセル' }
+const keyLabels: Record<string, string> = { ArrowDown: '↓', ArrowUp: '↑', ArrowLeft: '←', ArrowRight: '→', ContextMenu: 'Menu' }
 
 function icon(entry: Entry, expanded: boolean) {
   if (entry.directory) return expanded ? <FolderOpen size={15} className="folder-icon" /> : <Folder size={15} className="folder-icon" />
@@ -25,48 +30,73 @@ function icon(entry: Entry, expanded: boolean) {
   return <FileText size={14} />
 }
 
-export default function Explorer({ root, activePath, hidden, diskVersion, width, onOpenFolder, onOpenFile, onClose,
-  onToggleHidden, onFocusTarget, onWatch, onMove, onWidth, onError, ask }: ExplorerProps) {
+function stemLength(row: Row) {
+  const dot = row.name.lastIndexOf('.')
+  return !row.directory && dot > 0 ? dot : row.name.length
+}
+
+function copyName(row: Row) {
+  const length = stemLength(row)
+  return `${row.name.slice(0, length)} のコピー${row.name.slice(length)}`
+}
+
+function expandParents(expanded: string[], root: string, path: string) {
+  const parents = parentPaths(root, path).filter(parent => !expanded.includes(parent))
+  return parents.length ? [...expanded, ...parents] : expanded
+}
+
+export default function Explorer({ root, activePath, hidden, diskVersion, width, onOpenFolder, onOpenFile, onFind,
+  onClose, onToggleHidden, onFocusTarget, onWatch, onMove, onWidth, onError, ask }: ExplorerProps) {
   const [children, setChildren] = useState<Record<string, Entry[]>>({})
   const [expanded, setExpanded] = useState<string[]>([])
   const [selected, setSelected] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; row?: Row } | null>(null)
   const [clip, setClip] = useState<{ row: Row; cut: boolean } | null>(null)
-  const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [reloadCount, setReloadCount] = useState(0)
+  const [focusRequest, setFocusRequest] = useState<{ path: string | null } | null>(null)
+  const focusAfterLoad = useRef<{ path: string | null } | null>(null)
+  const busy = useRef(false)
   const tree = useRef<HTMLDivElement>(null)
   const start = useRef<HTMLButtonElement>(null)
+  const contextMenu = useRef<HTMLDivElement>(null)
+  const byPath = useRef(new Map<string, HTMLButtonElement>())
+  const onErrorRef = useRef(onError)
+  onErrorRef.current = onError
+
   useLayoutEffect(() => {
     onFocusTarget(tree.current ?? start.current)
     return () => onFocusTarget(null)
   }, [onFocusTarget])
-  const byPath = useRef(new Map<string, HTMLButtonElement>())
-  const generation = useRef(0)
-  const onErrorRef = useRef(onError)
-  onErrorRef.current = onError
 
-  const reload = useCallback(async () => {
-    if (!root) return
-    const version = ++generation.current
-    setLoading(true)
-    const listed = await Promise.allSettled([root, ...expanded].map(async path => [path, await listDirectory(path, hidden)] as const))
-    if (generation.current !== version) return
-    const next: Record<string, Entry[]> = {}
-    const absent: string[] = []
-    for (const [index, result] of listed.entries()) {
-      if (result.status === 'fulfilled') next[result.value[0]] = result.value[1]
-      else if (index === 0) onErrorRef.current(result.reason)
-      else absent.push(expanded[index - 1])
-    }
-    setChildren(next)
-    setLoading(false)
-    if (absent.length) setExpanded(current => current.filter(path => !absent.includes(path)))
-  }, [root, hidden, expanded])
+  function reload() { setReloadCount(version => version + 1) }
 
   useEffect(() => {
-    void reload()
-    return () => { generation.current += 1 }
-  }, [reload, diskVersion])
+    if (!root) return
+    let disposed = false
+    setLoading(true)
+    const paths = [root, ...expanded]
+    void Promise.allSettled(paths.map(path => listDirectory(path, hidden))).then(listed => {
+      if (disposed) return
+      const next: Record<string, Entry[]> = {}
+      const absent: string[] = []
+      for (const [index, result] of listed.entries()) {
+        if (result.status === 'fulfilled') next[paths[index]] = result.value
+        else if (index === 0) onErrorRef.current(result.reason)
+        else absent.push(paths[index])
+      }
+      const focused = document.activeElement
+      const focusedPath = focused instanceof HTMLElement && tree.current?.contains(focused) ? focused.dataset.path : undefined
+      setChildren(next)
+      setLoading(false)
+      if (absent.length) setExpanded(current => current.filter(path => !absent.includes(path)))
+      if (focusAfterLoad.current || focusedPath) {
+        setFocusRequest(focusAfterLoad.current ?? { path: focusedPath ?? null })
+        focusAfterLoad.current = null
+      }
+    })
+    return () => { disposed = true }
+  }, [root, hidden, expanded, diskVersion, reloadCount])
 
   useEffect(() => {
     onWatch(expanded)
@@ -74,19 +104,32 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
   }, [expanded, onWatch])
 
   useEffect(() => {
+    if (root && activePath && isDescendant(root, activePath)) {
+      setExpanded(current => expandParents(current, root, activePath))
+      setSelected(activePath)
+    }
+  }, [root, activePath])
+
+  useLayoutEffect(() => {
+    if (!focusRequest) return
+    const item = focusRequest.path ? byPath.current.get(focusRequest.path) : undefined
+    const current = document.activeElement
+    if (current === document.body || current?.closest('.explorer')) {
+      const target = item ?? (root ? byPath.current.get(root) : undefined) ?? tree.current ?? start.current
+      target?.focus({ preventScroll: true })
+      item?.scrollIntoView({ block: 'nearest' })
+    }
+    setFocusRequest(null)
+  }, [focusRequest, root])
+
+  useEffect(() => {
     if (!menu) return
+    contextMenu.current?.querySelector('button')?.focus()
     function dismiss(event: PointerEvent) {
       if (!(event.target instanceof Element) || !event.target.closest('.tree-menu')) setMenu(null)
     }
-    function escape(event: globalThis.KeyboardEvent) {
-      if (event.key === 'Escape') { setMenu(null); tree.current?.focus() }
-    }
     window.addEventListener('pointerdown', dismiss)
-    window.addEventListener('keydown', escape, true)
-    return () => {
-      window.removeEventListener('pointerdown', dismiss)
-      window.removeEventListener('keydown', escape, true)
-    }
+    return () => window.removeEventListener('pointerdown', dismiss)
   }, [menu])
 
   const rows: Row[] = []
@@ -96,108 +139,214 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
       if (item.directory && expanded.includes(item.path)) visit(item.path, depth + 1)
     }
   }
-  if (root) visit(root, 0)
-  const current = rows.find(row => row.path === selected)
+  if (root) {
+    rows.push({ path: root, name: fileName(root), directory: true, hidden: false, parent: root, depth: -1 })
+    visit(root, 0)
+  }
+  const current = rows.find(row => row.path === selected) ?? rows[0]
 
   function select(path: string) {
     setSelected(path)
-    byPath.current.get(path)?.focus({ preventScroll: true })
-    byPath.current.get(path)?.scrollIntoView({ block: 'nearest' })
+    const item = byPath.current.get(path)
+    item?.focus({ preventScroll: true })
+    item?.scrollIntoView({ block: 'nearest' })
   }
 
-  function open(row: Row) {
-    if (row.directory) setExpanded(current => current.includes(row.path)
-      ? current.filter(path => !isDescendant(row.path, path)) : [...current, row.path])
-    else onOpenFile(row.path)
+  function enter(row: Row, split?: Split) {
+    if (!row.directory) { onOpenFile(row.path, split); return }
+    if (row.path !== root && !expanded.includes(row.path)) setExpanded(current => [...current, row.path])
+    else {
+      const first = children[row.path]?.[0]
+      if (first) select(first.path)
+    }
+  }
+
+  function collapse(row: Row) {
+    if (row.path === root) { setExpanded([]); return }
+    if (row.directory && expanded.includes(row.path)) {
+      setExpanded(current => current.filter(path => !isDescendant(row.path, path)))
+      select(row.path)
+    } else select(row.parent)
   }
 
   function context(x: number, y: number, row?: Row) {
     if (row) setSelected(row.path)
-    setMenu({ x: Math.max(4, Math.min(x, window.innerWidth - 215)), y: Math.max(4, Math.min(y, window.innerHeight - 260)), row })
+    setMenu({ x: Math.max(4, Math.min(x, window.innerWidth - 215)), y: Math.max(4, Math.min(y, window.innerHeight - 300)), row })
   }
 
-  async function change(action: 'create' | 'rename' | 'trash' | 'paste', row = current) {
-    if (!root || busy) return
-    const directory = row ? (row.directory ? row.path : row.parent) : root
-    setBusy(true)
+  function moved(source: string, target: string) {
+    if (source === target) return
+    const relocate = (path: string) => isDescendant(source, path) ? target + path.slice(source.length) : path
+    onMove(source, target)
+    setExpanded(current => current.map(relocate))
+    setClip(current => {
+      if (!current || !isDescendant(source, current.row.path)) return current
+      const path = relocate(current.row.path)
+      const parent = root ? parentPaths(root, path).at(-1) ?? root : current.row.parent
+      return { ...current, row: { ...current.row, path, parent, name: fileName(path) } }
+    })
+  }
+
+  async function change(action: FileAction, row?: Row) {
+    if (!root || busy.current) return
+    busy.current = true
+    let restore = row?.path ?? null
+    let changed = false
     try {
-      if (action === 'create') {
-        const response = await ask({
-          title: '新しい項目', message: directory, input: { label: '名前', required: true },
-          choices: [cancel, { value: 'file', label: 'ファイル', primary: true }, { value: 'folder', label: 'フォルダ' }],
-        })
-        if (!response.input || (response.choice !== 'file' && response.choice !== 'folder')) return
-        const created = await editEntry(response.choice, { directory, name: response.input })
-        if (created) setSelected(created)
-        if (directory !== root && !expanded.includes(directory)) setExpanded(current => [...current, directory])
-      }
-      if (action === 'rename' && row) {
-        const response = await ask({
-          title: '名前を変更', input: { label: '新しい名前', initial: row.name, required: true },
-          choices: [cancel, { value: 'rename', label: '変更', primary: true }],
-        })
-        if (response.choice !== 'rename' || !response.input) return
-        const renamed = await editEntry('rename', { source: row.path, name: response.input })
-        if (renamed) { onMove(row.path, renamed); setSelected(renamed) }
-      }
-      if (action === 'trash' && row) {
-        const response = await ask({
-          title: 'ごみ箱へ移動しますか？', message: row.path,
-          choices: [cancel, { value: 'trash', label: '移動', danger: true }],
-        })
-        if (response.choice !== 'trash') return
-        await editEntry('trash', { source: row.path })
-        setSelected(row.parent)
-      }
-      if (action === 'paste' && clip) {
-        let name = clip.row.name
-        if (directory === clip.row.parent && !clip.cut) {
-          const dot = !clip.row.directory ? name.lastIndexOf('.') : -1
-          name = dot > 0 ? `${name.slice(0, dot)} のコピー${name.slice(dot)}` : `${name} のコピー`
+      const directory = row ? (row.directory ? row.path : row.parent) : root
+      let target: string | null = null
+      switch (action) {
+        case 'create':
+        case 'directory': {
+          const folder = action === 'directory'
+          const response = await ask({
+            title: folder ? '新規フォルダ' : '新規ファイル',
+            message: folder ? directory : `${directory} に作成します。名前の末尾に / を付けるとフォルダを作成します。`,
+            input: { label: '名前', required: true, placeholder: folder ? '資料' : 'メモ.md' },
+            choices: [cancel, { value: 'apply', label: '作成', primary: true }],
+          })
+          if (response.choice !== 'apply' || !response.input) return
+          const folderPath = folder || /[/\\\\]$/.test(response.input)
+          target = await editEntry(folderPath ? 'folder' : 'file', { directory, name: response.input.replace(/[/\\\\]+$/, '') })
+          break
         }
-        const target = await editEntry(clip.cut ? 'move' : 'copy', { source: clip.row.path, directory, name })
-        if (target) {
-          if (clip.cut) { onMove(clip.row.path, target); setClip(null) }
-          setSelected(target)
+        case 'rename':
+        case 'basename': {
+          if (!row) return
+          const response = await ask({
+            title: '名前を変更',
+            input: { label: '新しい名前', required: true, initial: row.name,
+              selectTo: action === 'basename' ? stemLength(row) : row.name.length },
+            choices: [cancel, { value: 'apply', label: '変更', primary: true }],
+          })
+          if (response.choice !== 'apply' || !response.input) return
+          target = await editEntry('rename', { source: row.path, name: response.input })
+          if (target) moved(row.path, target)
+          break
+        }
+        case 'trash': {
+          if (!row) return
+          const response = await ask({
+            title: 'ごみ箱へ移動しますか？', message: row.path,
+            choices: [cancel, { value: 'trash', label: '移動', danger: true }],
+          })
+          if (response.choice !== 'trash') return
+          await editEntry('trash', { source: row.path })
+          const neighbor = rows.slice(rows.indexOf(row) + 1).find(item => item.parent === row.parent)
+            ?? rows.slice(0, rows.indexOf(row)).findLast(item => item.parent === row.parent)
+          restore = neighbor?.path ?? (row.parent !== root ? row.parent : null)
+          setSelected(restore)
+          setExpanded(paths => paths.filter(path => !isDescendant(row.path, path)))
+          setClip(current => current && isDescendant(row.path, current.row.path) ? null : current)
+          changed = true
+          break
+        }
+        case 'copy':
+        case 'move': {
+          if (!row) return
+          const copy = action === 'copy'
+          const relative = relativePath(root, row.path)
+          const initial = copy ? relative.slice(0, -row.name.length) + copyName(row) : relative
+          const response = await ask({
+            title: copy ? '項目をコピー' : '項目を移動',
+            input: { label: '開いているフォルダからの相対パス', initial, selectTo: initial.length, required: true },
+            choices: [cancel, { value: 'apply', label: copy ? 'コピー' : '移動', primary: true }],
+          })
+          if (response.choice !== 'apply' || !response.input) return
+          target = await editEntry(action, { source: row.path, directory: root, name: response.input })
+          if (target && !copy) moved(row.path, target)
+          break
+        }
+        case 'paste': {
+          if (!clip) { onError(new Error('y または x で貼り付け元を選んでください')); return }
+          const sameDirectory = clip.row.parent === directory
+          const name = sameDirectory && !clip.cut ? copyName(clip.row) : clip.row.name
+          target = await editEntry(clip.cut ? 'move' : 'copy', { source: clip.row.path, directory, name })
+          if (target && clip.cut) { moved(clip.row.path, target); setClip(null) }
+          break
         }
       }
-      void reload()
+      if (target) {
+        restore = target
+        setSelected(target)
+        setExpanded(current => expandParents(current, root, target))
+        changed = true
+      }
     } catch (error) { onError(error) }
     finally {
-      setBusy(false)
-      tree.current?.focus()
+      busy.current = false
+      if (changed) {
+        focusAfterLoad.current = { path: restore }
+        reload()
+      } else setFocusRequest({ path: restore })
     }
   }
 
-  function keydown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-    const row = current ?? rows[0]
-    const index = row ? rows.indexOf(row) : -1
-    switch (event.key) {
-      case 'j':
-      case 'ArrowDown': if (rows[Math.min(rows.length - 1, selected ? index + 1 : index)]) select(rows[Math.min(rows.length - 1, selected ? index + 1 : index)].path); break
-      case 'k':
-      case 'ArrowUp': if (rows[Math.max(0, index - 1)]) select(rows[Math.max(0, index - 1)].path); break
-      case 'h':
-      case 'ArrowLeft':
-        if (row?.directory && expanded.includes(row.path)) open(row)
-        else if (row?.parent && row.parent !== root) select(row.parent)
-        break
-      case 'l':
-      case 'ArrowRight': if (row?.directory && !expanded.includes(row.path)) open(row); break
-      case 'Enter': if (row) open(row); break
-      case 'a': void change('create'); break
-      case 'd': void change('trash'); break
-      case 'r': void change('rename'); break
-      case 'y': if (row) setClip({ row, cut: false }); break
-      case 'x': if (row) setClip({ row, cut: true }); break
-      case 'p': void change('paste'); break
-      case 'R': void reload(); break
-      case 'H': onToggleHidden(); break
-      case 'ContextMenu':
-        if (row) { const rect = byPath.current.get(row.path)?.getBoundingClientRect(); context(rect?.right ?? width, rect?.top ?? 90, row) }
-        break
-      default: return
+  async function showHelp() {
+    await ask({
+      title: 'エクスプローラーのキー操作',
+      details: <dl className="tree-key-help">
+        {treeBindings.map(({ action, keys, label }) => <div key={action}>
+          <dt>{keys.map(key => <kbd key={key}>{keyLabels[key] ?? key}</kbd>)}</dt><dd>{label}</dd>
+        </div>)}
+      </dl>,
+      choices: [{ value: 'cancel', label: '閉じる' }],
+    })
+    setFocusRequest({ path: current?.path ?? null })
+  }
+
+  function keydown(event: KeyboardEvent<HTMLElement>) {
+    if (menu || composing(event.nativeEvent) || event.ctrlKey || event.metaKey || event.altKey) return
+    const action = treeActionByKey.get(event.key)
+    if (!action) return
+    const inTree = tree.current?.contains(event.target as Node)
+    if (!inTree && action !== 'close' && action !== 'help') {
+      const needsFolder = action === 'create' || action === 'directory' || action === 'search'
+      if (root || !needsFolder) return
+      onOpenFolder()
+    } else {
+      const row = current
+      const entry = row?.path === root ? undefined : row
+      const index = row ? rows.indexOf(row) : -1
+      switch (action) {
+        case 'down':
+        case 'up': {
+          const offset = action === 'down' ? 1 : -1
+          const next = rows[Math.max(0, Math.min(rows.length - 1, index + offset))]
+          if (next) select(next.path)
+          break
+        }
+        case 'collapse': if (row) collapse(row); break
+        case 'enter': if (row) enter(row); break
+        case 'create':
+        case 'directory':
+        case 'rename':
+        case 'basename':
+        case 'trash':
+        case 'copy':
+        case 'move':
+        case 'paste': void change(action, entry); break
+        case 'yank':
+        case 'cut': if (entry) setClip({ row: entry, cut: action === 'cut' }); break
+        case 'path': if (row) void writeClipboard(row.path).catch(onError); break
+        case 'search': onFind(); break
+        case 'horizontal':
+        case 'vertical': if (row) enter(row, action); break
+        case 'collapseAll':
+          setExpanded([])
+          if (root) select(root)
+          break
+        case 'refresh': reload(); break
+        case 'hidden': onToggleHidden(); break
+        case 'menu':
+          if (row) {
+            const rect = byPath.current.get(row.path)?.getBoundingClientRect()
+            context(rect?.right ?? width, rect?.top ?? 90, entry)
+          }
+          break
+        case 'close': onClose(); break
+        case 'help': void showHelp(); break
+      }
     }
     event.preventDefault()
     event.stopPropagation()
@@ -205,58 +354,83 @@ export default function Explorer({ root, activePath, hidden, diskVersion, width,
 
   const items = menu ? [
     ...(menu.row ? [
-      { label: menu.row.directory ? '展開・折りたたみ' : '開く', run: () => menu.row && open(menu.row) },
+      { label: '開く・展開', hint: 'Enter', run: () => menu.row && enter(menu.row) },
       { label: '名前を変更', hint: 'r', run: () => void change('rename', menu.row) },
       { label: 'コピー', hint: 'y', run: () => menu.row && setClip({ row: menu.row, cut: false }) },
       { label: '切り取り', hint: 'x', run: () => menu.row && setClip({ row: menu.row, cut: true }) },
+      { label: 'パスをコピー', hint: 'Y', run: () => menu.row && void writeClipboard(menu.row.path).catch(onError) },
     ] : []),
-    { label: '新規ファイル・フォルダ', hint: 'a', run: () => void change('create', menu.row) },
+    { label: '新規ファイル', hint: 'a', run: () => void change('create', menu.row) },
+    { label: '新規フォルダ', hint: 'A', run: () => void change('directory', menu.row) },
     ...(clip ? [{ label: '貼り付け', hint: 'p', run: () => void change('paste', menu.row) }] : []),
     ...(menu.row ? [{ label: 'ごみ箱へ移動', hint: 'd', run: () => void change('trash', menu.row) }] : []),
     { label: hidden ? '隠しファイルを非表示' : '隠しファイルを表示', hint: 'H', run: onToggleHidden },
   ] : []
-  return <aside className="explorer select-none" style={{ width }} onKeyDown={event => {
-    if (menu || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.key !== 'q') return
-    event.preventDefault()
-    event.stopPropagation()
-    onClose()
-  }}>
+  return <aside className="explorer select-none" style={{ width }} onKeyDown={keydown} aria-label="エクスプローラー">
     <div className="explorer-head">
       <span>エクスプローラー</span>
       <button type="button" className="icon-button" title="フォルダを開く" aria-label="フォルダを開く" onClick={onOpenFolder}><FolderSearch size={15} /></button>
-      {root && <>
-        <button type="button" className="icon-button" title="新規ファイル・フォルダ" aria-label="新規ファイル・フォルダ" onClick={() => void change('create')}><Plus size={15} /></button>
-        <button type="button" className="icon-button" title="再読み込み" aria-label="再読み込み" onClick={() => void reload()}><RefreshCw size={14} /></button>
-      </>}
-      <button type="button" className="icon-button" title="エクスプローラーを閉じる" aria-label="エクスプローラーを閉じる" onClick={onClose}><X size={15} /></button>
+      {root && <button type="button" className="icon-button" title="新規ファイル (a)" aria-label="新規ファイル" onClick={() => void change('create', current?.path === root ? undefined : current)}><Plus size={15} /></button>}
+      {root && <button type="button" className="icon-button" title="再読み込み (R)" aria-label="再読み込み" onClick={reload}><RefreshCw size={14} /></button>}
+      <button type="button" className="icon-button" title="キー操作一覧 (?)" aria-label="キー操作一覧" onClick={() => void showHelp()}><CircleHelp size={14} /></button>
+      <button type="button" className="icon-button" title="エクスプローラーを閉じる (q)" aria-label="エクスプローラーを閉じる" onClick={onClose}><X size={15} /></button>
     </div>
     {root ? <>
-      <div className="explorer-root" title={root}><FolderOpen size={14} /><span>{fileName(root)}</span></div>
       <div className="explorer-tree" role="tree" aria-label="フォルダ内の項目" aria-busy={loading} tabIndex={0}
-        ref={tree} onKeyDown={keydown} onContextMenu={event => {
+        ref={tree} onContextMenu={event => {
           if (event.target === event.currentTarget) { event.preventDefault(); context(event.clientX, event.clientY) }
         }}>
         {rows.map(item => {
-          const expandedItem = expanded.includes(item.path)
-          return <button type="button" key={item.path} role="treeitem" aria-level={item.depth + 1}
-            aria-expanded={item.directory ? expandedItem : undefined} aria-selected={item.path === selected}
-            data-active-file={item.path === activePath} data-cut={clip?.cut && clip.row.path === item.path}
-            title={item.path} tabIndex={item.path === selected ? 0 : -1}
-            style={{ paddingInlineStart: 7 + item.depth * 15 }}
+          const isRoot = item.path === root
+          const expandedItem = isRoot || expanded.includes(item.path)
+          return <button type="button" key={item.path} role="treeitem" aria-level={item.depth + 2}
+            className={isRoot ? 'explorer-root' : undefined}
+            aria-expanded={item.directory ? expandedItem : undefined} aria-selected={item.path === current?.path}
+            data-path={item.path} data-active-file={item.path === activePath} data-cut={clip?.cut && clip.row.path === item.path}
+            title={item.path} tabIndex={item.path === current?.path ? 0 : -1}
+            style={{ paddingInlineStart: isRoot ? 7 : 7 + item.depth * 15 }}
             ref={element => { if (element) byPath.current.set(item.path, element); else byPath.current.delete(item.path) }}
             onFocus={() => setSelected(item.path)}
-            onClick={() => { setSelected(item.path); open(item) }}
-            onContextMenu={event => { event.preventDefault(); context(event.clientX, event.clientY, item) }}>
+            onClick={() => {
+              setSelected(item.path)
+              if (isRoot) select(item.path)
+              else if (item.directory && expandedItem) collapse(item)
+              else enter(item)
+            }}
+            onContextMenu={event => {
+              event.preventDefault()
+              if (isRoot) select(item.path)
+              context(event.clientX, event.clientY, isRoot ? undefined : item)
+            }}>
             {item.directory ? (expandedItem ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span className="tree-chevron" />}
             {icon(item, expandedItem)}<span className="entry-name">{item.name}</span>
           </button>
         })}
-        {!rows.length && !loading && <p className="tree-empty">項目がありません</p>}
+        {rows.length === 1 && !loading && <p className="tree-empty">項目がありません。<kbd>a</kbd> で作成できます。</p>}
       </div>
+      {clip && <p className="tree-clipboard" role="status" title={clip.row.path}>
+        {clip.cut ? '切り取り' : 'コピー'}済み <span>{clip.row.name}</span> <kbd>p</kbd>
+      </p>}
     </> : <div className="tree-start"><button type="button" ref={start} onClick={onOpenFolder}><FolderOpen size={16} /> フォルダを開く…</button></div>}
-    {menu && <div className="menu-list tree-menu" role="menu" aria-label="項目操作" style={{ left: menu.x, top: menu.y }}>
-      {items.map(item => <button type="button" role="menuitem" key={item.label} onClick={() => { setMenu(null); item.run() }}>
-        {item.label}{'hint' in item && <kbd>{item.hint}</kbd>}
+    {menu && <div className="menu-list tree-menu" role="menu" aria-label="項目操作" ref={contextMenu}
+      style={{ left: menu.x, top: menu.y }} onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          setMenu(null)
+          setFocusRequest({ path: menu.row?.path ?? null })
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+          buttons[(index + buttons.length + (event.key === 'ArrowDown' ? 1 : -1)) % buttons.length]?.focus()
+        }
+      }}>
+      {items.map(item => <button type="button" role="menuitem" key={item.label} onClick={() => {
+        setMenu(null)
+        setFocusRequest({ path: menu.row?.path ?? null })
+        item.run()
+      }}>
+        {item.label}<kbd>{item.hint}</kbd>
       </button>)}
     </div>}
     <div className="explorer-resize" role="separator" aria-label="エクスプローラーの幅" aria-orientation="vertical"

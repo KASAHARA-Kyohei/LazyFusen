@@ -86,7 +86,8 @@ export function TabStrip({ tabs, active, select, close, reorder }: {
 export type DialogChoice = { value: string; label: string; primary?: boolean; danger?: boolean }
 export type DialogSpec = {
   title: string; message?: string; choices: DialogChoice[]
-  input?: { label: string; initial?: string; required?: boolean }
+  input?: { label: string; initial?: string; required?: boolean; placeholder?: string; selectTo?: number }
+  details?: ReactNode
 }
 
 export function Modal({ title, className, children, cancel }: {
@@ -97,7 +98,11 @@ export function Modal({ title, className, children, cancel }: {
     const element = dialog.current
     if (!element) return
     element.showModal()
-    element.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    const focused = element.querySelector<HTMLElement>('[data-autofocus]')
+    focused?.focus()
+    if (focused instanceof HTMLInputElement && focused.dataset.selectTo !== undefined) {
+      focused.setSelectionRange(0, Number(focused.dataset.selectTo))
+    }
   }, [])
   return <dialog ref={dialog} aria-label={title} className={className} onCancel={event => {
     event.preventDefault()
@@ -118,12 +123,15 @@ export function ConfirmDialog({ spec, resolve }: {
     <form className="dialog-body" onSubmit={submit}>
       <h2>{spec.title}</h2>
       {spec.message && <p>{spec.message}</p>}
+      {spec.details}
       {spec.input && <label>{spec.input.label}
-        <input name="value" data-autofocus defaultValue={spec.input.initial} required={spec.input.required} />
+        <input name="value" data-autofocus data-select-to={spec.input.selectTo} spellCheck={false}
+          defaultValue={spec.input.initial} placeholder={spec.input.placeholder} required={spec.input.required} />
       </label>}
       <div className="dialog-actions">
-        {spec.choices.map(choice => <button key={choice.value} value={choice.value}
-          formNoValidate={choice.value === 'cancel'} data-autofocus={!spec.input && choice.value === 'cancel' ? true : undefined}
+        {spec.choices.map(choice => <button key={choice.value} value={choice.value} type={choice.value === 'cancel' ? 'button' : 'submit'}
+          onClick={choice.value === 'cancel' ? () => resolve('cancel') : undefined}
+          data-autofocus={!spec.input && choice.value === 'cancel' ? true : undefined}
           className={choice.danger ? 'danger' : choice.primary ? 'primary' : ''}>{choice.label}</button>)}
       </div>
     </form>

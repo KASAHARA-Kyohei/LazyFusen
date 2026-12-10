@@ -25,7 +25,7 @@ function fuzzy(text: string, query: string) {
 
 export default function Picker({ kind, root, recent, commands, hidden, onOpen, onClose }: {
   kind: PickerKind; root: string | null; recent: string[]; commands: MenuItem[];
-  hidden: boolean; onOpen: (hit: SearchHit) => void; onClose: () => void
+  hidden: boolean; onOpen: (hit: SearchHit) => void; onClose: (accepted?: boolean) => void
 }) {
   const [query, setQuery] = useState('')
   const [request, setRequest] = useState<{ query: string; result?: SearchResult; error?: string }>({ query: '' })
@@ -78,12 +78,12 @@ export default function Picker({ kind, root, recent, commands, hidden, onOpen, o
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [index, items.length])
 
-  function run(item: Item) { onClose(); item.run() }
+  function run(item: Item) { onClose(true); item.run() }
 
-  return <Modal title={titles[kind]} className="picker" cancel={onClose}>
+  return <Modal title={titles[kind]} className="picker" cancel={() => onClose()}>
     <div className="picker-body">
       <div className="picker-title"><h2>{titles[kind]}</h2>
-        <button type="button" className="icon-button" aria-label="検索を閉じる" onClick={onClose}><X size={15} /></button>
+        <button type="button" className="icon-button" aria-label="検索を閉じる" onClick={() => onClose()}><X size={15} /></button>
       </div>
       <div className="picker-input"><Search size={16} />
         <input data-autofocus role="combobox" aria-label={titles[kind]} aria-controls="picker-results"

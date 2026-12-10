@@ -7,6 +7,7 @@ import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, h
 import { tags } from '@lezer/highlight'
 import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { exEntries } from './bindings'
+import { cursorMotion } from './cursorMotion'
 import { detectLanguage, loadLanguage, plainText } from './languages'
 import { defaultFormat, fileName, isDescendant } from './native'
 import type { Format, Opened } from './native'
@@ -170,7 +171,7 @@ export class Workspace {
       doc: text,
       selection: { anchor: Math.min(length, snapshot?.anchor ?? 0), head: Math.min(length, snapshot?.head ?? 0) },
       extensions: [
-        history(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
+        history(), drawSelection(), cursorMotion, highlightActiveLine(), highlightActiveLineGutter(),
         EditorState.allowMultipleSelections.of(true), indentUnit.of('  '),
         vimMode.of(this.settings.vim ? vim() : []), options.of(optionExtensions(this.settings, large)),
         theme.of(this.settings.theme === 'dark' ? darkTheme : []),

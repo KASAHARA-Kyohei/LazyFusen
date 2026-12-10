@@ -16,7 +16,7 @@ import { languageNames } from './languages'
 import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeClipboard, writeFile } from './native'
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
-import { persistSettings, readSettings } from './settings'
+import { cursorAnimationMaxMs, persistSettings, readSettings } from './settings'
 import { BackupQueue } from './session'
 import type { Restore, SavedSession } from './session'
 import { ConfirmDialog, MenuBar, Modal, TabStrip } from './ui'
@@ -81,6 +81,7 @@ export function App() {
   const [picker, setPicker] = useState<PickerKind | null>(null)
   const pickerFromExplorer = useRef(false)
   const [shortcutSettings, setShortcutSettings] = useState(false)
+  const [cursorSettings, setCursorSettings] = useState(false)
   const [restored, setRestored] = useState(!desktop)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [lastOpen, setLastOpen] = useState<OpenMetrics | null>(null)
@@ -376,6 +377,7 @@ export function App() {
     workspace.configure(settings)
     document.documentElement.dataset.theme = settings.theme
     document.documentElement.style.setProperty('--font-size', `${settings.fontSize}px`)
+    document.documentElement.style.setProperty('--cursor-animation-duration', `${settings.cursorAnimationMs}ms`)
     persistSettings(settings)
   }, [settings, workspace])
 
@@ -514,6 +516,11 @@ export function App() {
   }
 
   function toggleTheme() { setSettings(current => ({ ...current, theme: current.theme === 'dark' ? 'light' : 'dark' })) }
+  function closeCursorSettings() {
+    setCursorSettings(false)
+    requestAnimationFrame(() => focusEditor())
+  }
+
   function font(delta: number) {
     setSettings(current => ({ ...current, fontSize: Math.max(9, Math.min(36, current.fontSize + delta)) }))
   }
@@ -646,6 +653,7 @@ export function App() {
       { label: 'パフォーマンス…', run: () => void native<Metrics>('app_metrics').then(setMetrics).catch(notify) },
       { label: '既存ファイルを自動保存', checked: settings.autoSave, run: () => setSettings(current => ({ ...current, autoSave: !current.autoSave })) },
       { label: 'キーバインド設定…', run: () => setShortcutSettings(true) },
+      { label: 'カーソルの動き…', run: () => setCursorSettings(true) },
       { label: 'ダークテーマ', checked: settings.theme === 'dark', run: toggleTheme },
       { label: '折り返し', checked: settings.wrap, run: () => setSettings(current => ({ ...current, wrap: !current.wrap })) },
       ...(['absolute', 'relative', 'off'] as const).map((numbers, index) => ({
@@ -665,7 +673,7 @@ export function App() {
   keyHandler.current = event => {
     const inEditor = event.target instanceof Element && event.target.closest('.editor-host')
     if (composing(event) || inEditor && workspace.getView()?.compositionStarted || event.defaultPrevented
-      || dialogResolver.current || picker || shortcutSettings || metrics || closing.current) return
+      || dialogResolver.current || picker || shortcutSettings || cursorSettings || metrics || closing.current) return
     const chord = keyboardChord(event)
     const global = keys.bindings.find(binding => binding.scope === 'global' && (
       binding.sequence[0] === chord || mac && binding.sequence[0] === keyboardChord(event, true)))
@@ -765,6 +773,20 @@ export function App() {
           {lastOpen && <><dt>{lastOpen.name}</dt><dd>{lastOpen.bytes.toLocaleString()} B</dd></>}
         </dl>
         <div className="dialog-actions"><button type="button" onClick={() => setMetrics(null)}>閉じる</button></div>
+      </div>
+    </Modal>}
+    {cursorSettings && <Modal title="カーソルの動き" cancel={closeCursorSettings}>
+      <div className="dialog-body">
+        <h2>カーソルの動き</h2>
+        <div className="cursor-settings">
+          <label htmlFor="cursor-animation-duration">移動アニメーション</label>
+          <output htmlFor="cursor-animation-duration">{settings.cursorAnimationMs ? `${settings.cursorAnimationMs} ms` : 'オフ'}</output>
+          <input id="cursor-animation-duration" type="range" min={0} max={cursorAnimationMaxMs} step={10} data-autofocus
+            value={settings.cursorAnimationMs}
+            aria-valuetext={settings.cursorAnimationMs ? `${settings.cursorAnimationMs} ミリ秒` : 'オフ'}
+            onChange={event => setSettings(current => ({ ...current, cursorAnimationMs: event.target.valueAsNumber }))} />
+        </div>
+        <div className="dialog-actions"><button className="primary" type="button" onClick={closeCursorSettings}>閉じる</button></div>
       </div>
     </Modal>}
     {shortcutSettings && <ShortcutSettings overrides={settings.bindings} aliases={settings.exAliases}

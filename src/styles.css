@@ -19,6 +19,7 @@
   --syntax-peach: #fab387;
   --danger: #f38ba8;
   --font-size: 14px;
+  --cursor-animation-duration: 80ms;
   --editor-font: "SFMono-Regular", "Cascadia Mono", "Consolas", "Menlo", "Yu Gothic UI", "Hiragino Sans", monospace;
   font-family: "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
   font-size: 13px;
@@ -79,6 +80,13 @@ kbd { font: 11px var(--editor-font); color: var(--muted); white-space: nowrap; }
 .new-tab { margin-left: 5px; }
 .work-area { flex: 1; min-height: 0; position: relative; display: flex; }
 .editor-host { min-height: 0; min-width: 0; flex: 1; font-size: var(--font-size); }
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor.cm-focused.cm-cursor-motion .cm-cursorLayer > .cm-cursor-primary {
+    transition: left var(--cursor-animation-duration) cubic-bezier(.18, .72, .24, 1),
+                top var(--cursor-animation-duration) cubic-bezier(.18, .72, .24, 1);
+  }
+}
+
 .status-bar { display: flex; align-items: center; height: 27px; flex: none; padding: 0 8px 0 0; gap: 10px; font-size: 11px; background: var(--chrome); border-top: 1px solid var(--border); white-space: nowrap; user-select: none; }
 .mode-chip { height: 100%; min-width: 68px; display: inline-grid; place-items: center; font: 700 10px var(--editor-font); padding: 0 8px; color: var(--accent-ink); background: var(--accent); }
 .mode-chip[data-mode="INSERT"] { background: #a6e3a1; color: #233524; }
@@ -177,3 +185,7 @@ dialog::backdrop { background: #09091078; }
 .tree-key-help > div { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 8px; }
 .tree-key-help dt { display: flex; gap: 4px; flex-wrap: wrap; }
 .tree-key-help kbd { border: 1px solid var(--border); border-radius: 3px; padding: 1px 3px; color: var(--accent); }
+
+.cursor-settings { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; align-items: center; }
+.cursor-settings output { color: var(--accent); font-family: var(--editor-font); }
+.dialog-body .cursor-settings input { grid-column: 1 / -1; accent-color: var(--accent); padding: 0; }

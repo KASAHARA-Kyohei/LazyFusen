@@ -2,11 +2,14 @@
 
 mod explorer;
 mod files;
+mod launch;
 mod search;
+mod session;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, WebviewEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewEvent, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 
@@ -33,16 +36,28 @@ impl Access {
         Ok(path)
     }
 
-    fn check(&self, path: &Path) -> FileResult<PathBuf> {
-        let path = files::resolved_path(path)?;
-        if self.files.lock().unwrap().contains(&path)
-            || self
-                .folders
+    fn permits(&self, path: &Path) -> bool {
+        path.is_absolute()
+            && !path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+            && (self
+                .files
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|root| path.starts_with(root))
-        {
+                .any(|granted| granted == path)
+                || self
+                    .folders
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|root| path.starts_with(root)))
+    }
+
+    fn check(&self, path: &Path) -> FileResult<PathBuf> {
+        let path = files::resolved_path(path)?;
+        if self.permits(&path) {
             return Ok(path);
         }
         Err(FileError::new(
@@ -96,20 +111,6 @@ async fn choose_paths(
 }
 
 #[tauri::command]
-async fn launch_paths(app: AppHandle) -> FileResult<Vec<PathBuf>> {
-    background(move || {
-        let access = app.state::<Access>();
-        Ok(std::env::args_os()
-            .skip(1)
-            .map(PathBuf::from)
-            .filter(|path| path.exists())
-            .filter_map(|path| access.grant(&path).ok())
-            .collect())
-    })
-    .await
-}
-
-#[tauri::command]
 async fn read_file(app: AppHandle, path: PathBuf) -> FileResult<files::Opened> {
     background(move || files::read_file(&app.state::<Access>().check(&path)?)).await
 }
@@ -152,14 +153,43 @@ fn grant_dropped(access: &Access, paths: &[PathBuf]) {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let application = tauri::Builder::default()
+        .manage(session::SessionState::new())
+        .manage(launch::Launches::default())
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            launch::enqueue(
+                app,
+                launch::arguments(args.into_iter().map(PathBuf::from), Path::new(&cwd)),
+            );
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(Access::default())
         .manage(explorer::WatchState::default())
         .manage(search::Searches::default())
         .manage(Mutex::new(()))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                session::restore_window(app.handle(), &window);
+                window.show()?;
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if !window
+                    .state::<session::SessionState>()
+                    .exit_allowed
+                    .load(Ordering::Acquire)
+                {
+                    api.prevent_close();
+                    let _ = window.emit("session-close", ());
+                }
+            }
             if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 grant_dropped(window.state::<Access>().inner(), paths);
             }
@@ -171,7 +201,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             choose_paths,
-            launch_paths,
+            launch::launch_paths,
             read_file,
             write_file,
             clipboard_read,
@@ -181,8 +211,32 @@ fn main() {
             explorer::edit_entry,
             explorer::watch_paths,
             search::search_folder,
-            search::cancel_search
+            search::cancel_search,
+            session::load_session,
+            session::save_session,
+            session::app_ready,
+            session::app_metrics,
+            session::close_app
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("LazyFusenの起動に失敗しました");
+    application.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. }
+            if !app
+                .state::<session::SessionState>()
+                .exit_allowed
+                .load(Ordering::Acquire) =>
+        {
+            api.prevent_exit();
+            let _ = app.emit_to("main", "session-close", ());
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => launch::enqueue(
+            app,
+            urls.into_iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .collect(),
+        ),
+        _ => {}
+    });
 }

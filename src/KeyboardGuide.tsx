@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { getCM } from '@replit/codemirror-vim'
 import type { EditorView } from '@codemirror/view'
-import { compileBindings, keyboardChord, matching } from './bindings'
-import type { Bindings, Shortcut, ShortcutMap } from './bindings'
+import { compileBindings, exEntries, keyboardChord, matching } from './bindings'
+import type { Bindings, ExAliases, Shortcut, ShortcutMap } from './bindings'
 import { Modal } from './ui'
 
 export function useKeyboardGuide(overrides: Bindings, enabled: boolean, run: (shortcut: Shortcut) => void) {
@@ -80,15 +80,16 @@ export function KeyboardGuide({ bindings, prefix, select }: {
   </aside>
 }
 
-export function ShortcutSettings({ overrides, save, cancel }: {
-  overrides: Bindings; save: (values: Bindings) => void; cancel: () => void
+export function ShortcutSettings({ overrides, aliases, save, cancel }: {
+  overrides: Bindings; aliases: ExAliases; save: (values: Bindings, commands: ExAliases) => void; cancel: () => void
 }) {
   const [values, setValues] = useState(overrides)
+  const [commands, setCommands] = useState(aliases)
   const [error, setError] = useState('')
   return <Modal title="キーバインド設定" className="settings-modal" cancel={cancel}>
     <form className="dialog-body" onSubmit={event => {
       event.preventDefault()
-      try { save(values) } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)) }
+      try { save(values, commands) } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)) }
     }}>
       <h2>キーバインド設定</h2>
       <p>連続入力は空白、同時押しは + で区切ります。例は Space f f または Ctrl+S です。</p>
@@ -97,10 +98,14 @@ export function ShortcutSettings({ overrides, save, cancel }: {
           <input spellCheck={false} placeholder={binding.keys} value={values[binding.id] ?? ''}
             onChange={event => setValues(current => ({ ...current, [binding.id]: event.target.value }))} />
         </label>)}
+        {exEntries.map(([id, item]) => <label key={id}>{item.label}
+          <input spellCheck={false} placeholder={item.command} value={commands[id] ?? ''}
+            onChange={event => setCommands(current => ({ ...current, [id]: event.target.value }))} />
+        </label>)}
       </div>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" onClick={() => { setValues({}); setError('') }}>既定に戻す</button>
+        <button type="button" onClick={() => { setValues({}); setCommands({}); setError('') }}>既定に戻す</button>
         <button type="button" onClick={cancel}>キャンセル</button>
         <button className="primary" type="submit">適用</button>
       </div>

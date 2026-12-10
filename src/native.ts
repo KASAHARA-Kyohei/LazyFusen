@@ -16,7 +16,10 @@ export const encodingNames: Record<Encoding, string> = {
   utf8: 'UTF-8', 'utf8-bom': 'UTF-8 BOM', cp932: 'CP932',
 }
 export const defaultFormat: Format = { encoding: 'utf8', ending: 'lf' }
-export const fileName = (path: string) => path.split(/[/\\]/).at(-1) || path
+function separator(path: string) {
+  return /^(?:[a-z]:|\\\\)/i.test(path) ? '\\' : '/'
+}
+export const fileName = (path: string) => path.split(separator(path)).filter(Boolean).at(-1) ?? path
 export const desktop = isTauri()
 
 export function nativeError(error: unknown): NativeError {
@@ -48,5 +51,7 @@ export const listDirectory = (path: string, showHidden: boolean) =>
 export const editEntry = (action: EntryAction, args: { source?: string; directory?: string; name?: string }) =>
   native<string | null>('edit_entry', { action, ...args })
 export const classifyPaths = (paths: string[]) => native<Entry[]>('classify_paths', { paths })
-export const isDescendant = (root: string, path: string) =>
-  path === root || path.startsWith(root.endsWith('/') || root.endsWith('\\') ? root : root + (root.includes('\\') ? '\\' : '/'))
+export function isDescendant(root: string, path: string) {
+  const sep = separator(root)
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
+}

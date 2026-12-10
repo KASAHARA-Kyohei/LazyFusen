@@ -1,0 +1,361 @@
+use crate::{background, files, Access, FileError, FileResult};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
+use tempfile::NamedTempFile;
+
+const MAX_SESSION_BYTES: u64 = 128 * 1024 * 1024;
+
+pub struct SessionState {
+    disk: Mutex<()>,
+    pub exit_allowed: AtomicBool,
+    started: Instant,
+    ready_ms: Mutex<Option<f64>>,
+}
+
+impl SessionState {
+    pub fn new() -> Self {
+        Self {
+            disk: Mutex::new(()),
+            exit_allowed: AtomicBool::new(false),
+            started: Instant::now(),
+            ready_ms: Mutex::new(None),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedTab {
+    path: Option<PathBuf>,
+    name: String,
+    format: files::Format,
+    saved_format: files::Format,
+    language: String,
+    auto_language: bool,
+    revision: Option<String>,
+    text: Option<String>,
+    dirty: bool,
+    anchor: usize,
+    head: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    version: u8,
+    tabs: Vec<SavedTab>,
+    primary: usize,
+    secondary: Option<usize>,
+    active_secondary: bool,
+    split: Option<String>,
+    root: Option<PathBuf>,
+    recent: Vec<PathBuf>,
+    explorer: bool,
+    explorer_width: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Geometry {
+    x: i32,
+    y: i32,
+    width: f64,
+    height: f64,
+    maximized: bool,
+}
+
+#[derive(Serialize)]
+pub struct Restore {
+    session: Option<Session>,
+    warning: Option<String>,
+}
+
+fn data_directory(app: &AppHandle) -> FileResult<PathBuf> {
+    if let Some(override_path) = std::env::var_os("LAZYFUSEN_DATA_DIR").map(PathBuf::from) {
+        if override_path.is_absolute() {
+            return Ok(override_path);
+        }
+    }
+    app.path()
+        .app_local_data_dir()
+        .map_err(|error| FileError::new("session", error.to_string()))
+}
+
+fn save_json<T: Serialize>(directory: &Path, name: &str, data: &T) -> FileResult<()> {
+    fs::create_dir_all(directory)?;
+    let bytes =
+        serde_json::to_vec(data).map_err(|error| FileError::new("session", error.to_string()))?;
+    if bytes.len() as u64 > MAX_SESSION_BYTES {
+        return Err(FileError::new(
+            "session",
+            "復元用バックアップが128 MiBを超えました。タブを個別に保存してください",
+        ));
+    }
+    let mut temporary = NamedTempFile::new_in(directory)?;
+    temporary.write_all(&bytes)?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist(directory.join(name))
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn recover(directory: &Path) -> FileResult<Restore> {
+    let path = directory.join("session.json");
+    let bytes = match files::read_bytes(&path, MAX_SESSION_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind == "missing" => {
+            return Ok(Restore {
+                session: None,
+                warning: None,
+            })
+        }
+        Err(error) => return Err(error),
+    };
+    if let Ok(session) = serde_json::from_slice::<Session>(&bytes) {
+        if session.version == 1 {
+            return Ok(Restore {
+                session: Some(session),
+                warning: None,
+            });
+        }
+    }
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let backup = directory.join(format!("session-unreadable-{time}.json"));
+    fs::rename(path, &backup)?;
+    Ok(Restore {
+        session: None,
+        warning: Some(format!(
+            "セッションを読み込めませんでした。元のデータは {} に保存しました",
+            backup.display()
+        )),
+    })
+}
+
+fn remember_path(access: &Access, path: &Path, directory: bool) -> bool {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if let Ok(resolved) = files::resolved_path(path) {
+        if path != resolved {
+            return false;
+        }
+    } else if path.exists() {
+        return false;
+    }
+    let list = if directory {
+        &access.folders
+    } else {
+        &access.files
+    };
+    let mut list = list.lock().unwrap();
+    if !list.contains(&path.to_path_buf()) {
+        list.push(path.to_path_buf());
+    }
+    true
+}
+
+#[tauri::command]
+pub async fn load_session(app: AppHandle) -> FileResult<Restore> {
+    background(move || {
+        let state = app.state::<SessionState>();
+        let _disk = state.disk.lock().unwrap();
+        let mut recovered = recover(&data_directory(&app)?)?;
+        if let Some(session) = &mut recovered.session {
+            let access = app.state::<Access>();
+            if let Some(path) = &session.root {
+                if !remember_path(&access, path, true) {
+                    session.root = None;
+                }
+            }
+            session
+                .recent
+                .retain(|path| remember_path(&access, path, false));
+            for tab in &mut session.tabs {
+                if let Some(path) = &tab.path {
+                    if !remember_path(&access, path, false) {
+                        tab.path = None;
+                    }
+                }
+            }
+        }
+        Ok(recovered)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_session(app: AppHandle, session: Session) -> FileResult<()> {
+    background(move || {
+        let access = app.state::<Access>();
+        let paths = session
+            .root
+            .iter()
+            .chain(session.recent.iter())
+            .chain(session.tabs.iter().filter_map(|tab| tab.path.as_ref()));
+        if session.version != 1 || paths.into_iter().any(|path| !access.permits(path)) {
+            return Err(FileError::new(
+                "denied",
+                "セッションに許可されていないパスがあります",
+            ));
+        }
+        let state = app.state::<SessionState>();
+        let _disk = state.disk.lock().unwrap();
+        let directory = data_directory(&app)?;
+        save_json(&directory, "session.json", &session)?;
+        if let Some(window) = app.get_webview_window("main") {
+            if let Some(geometry) = current_geometry(&window) {
+                save_json(&directory, "window.json", &geometry)?;
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+fn current_geometry(window: &WebviewWindow) -> Option<Geometry> {
+    let position = window.outer_position().ok()?;
+    let size = window
+        .inner_size()
+        .ok()?
+        .to_logical::<f64>(window.scale_factor().ok()?);
+    Some(Geometry {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized: window.is_maximized().unwrap_or(false),
+    })
+}
+
+pub fn restore_window(app: &AppHandle, window: &WebviewWindow) {
+    let geometry = data_directory(app)
+        .ok()
+        .and_then(|directory| files::read_bytes(&directory.join("window.json"), 4096).ok())
+        .and_then(|bytes| serde_json::from_slice::<Geometry>(&bytes).ok());
+    if let Some(geometry) = geometry {
+        let on_screen = window
+            .monitor_from_point(geometry.x as f64 + 40.0, geometry.y as f64 + 25.0)
+            .ok()
+            .flatten()
+            .is_some();
+        if on_screen {
+            let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
+        }
+        let _ = window.set_size(LogicalSize::new(
+            geometry.width.clamp(460.0, 4000.0),
+            geometry.height.clamp(330.0, 3000.0),
+        ));
+        if geometry.maximized {
+            let _ = window.maximize();
+        }
+    }
+}
+
+#[tauri::command]
+pub fn app_ready(app: AppHandle) {
+    let state = app.state::<SessionState>();
+    let mut ready = state.ready_ms.lock().unwrap();
+    if ready.is_none() {
+        let elapsed = state.started.elapsed().as_secs_f64() * 1000.0;
+        *ready = Some(elapsed);
+        if std::env::var_os("LAZYFUSEN_BENCH").is_some() {
+            eprintln!("LazyFusen startup_ms={elapsed:.1}");
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Metrics {
+    startup_ms: Option<f64>,
+    memory_bytes: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn app_metrics(app: AppHandle) -> FileResult<Metrics> {
+    background(move || {
+        let pid = sysinfo::get_current_pid().ok();
+        let memory_bytes = pid.and_then(|pid| {
+            let mut system = sysinfo::System::new();
+            system.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::Some(&[pid]),
+                true,
+                sysinfo::ProcessRefreshKind::nothing().with_memory(),
+            );
+            system.process(pid).map(sysinfo::Process::memory)
+        });
+        let startup_ms = *app.state::<SessionState>().ready_ms.lock().unwrap();
+        Ok(Metrics {
+            startup_ms,
+            memory_bytes,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn close_app(app: AppHandle) {
+    app.state::<SessionState>()
+        .exit_allowed
+        .store(true, Ordering::Release);
+    app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn atomically_round_trips_session_and_keeps_unreadable_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let data = json!({
+            "version": 1,
+            "tabs": [{
+                "path": null, "name": "無題", "format": { "encoding": "utf8", "ending": "lf" },
+                "savedFormat": { "encoding": "utf8", "ending": "lf" },
+                "language": "Plain Text", "autoLanguage": true, "revision": null, "text": "復元",
+                "dirty": true, "anchor": 2, "head": 2
+            }],
+            "primary": 0, "secondary": null, "activeSecondary": false, "split": null,
+            "root": null, "recent": [], "explorer": false, "explorerWidth": 240
+        });
+        save_json(dir, "session.json", &data).unwrap();
+        let recovered = recover(dir).unwrap().session.unwrap();
+        assert_eq!(recovered.tabs[0].text.as_deref(), Some("復元"));
+        assert_eq!(recovered.tabs[0].head, 2);
+        fs::write(dir.join("session.json"), b"partial").unwrap();
+        assert!(recover(dir).unwrap().warning.is_some());
+        assert!(!dir.join("session.json").exists());
+        assert!(fs::read_dir(dir).unwrap().any(|item| item
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("session-unreadable")));
+    }
+
+    #[test]
+    fn an_unrelated_path_is_not_granted_when_a_session_is_saved() {
+        let access = Access::default();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("付箋.txt");
+        assert!(!access.permits(&path));
+        let granted = access.grant(temp.path()).unwrap().join("付箋.txt");
+        assert!(access.permits(&granted));
+        assert!(!access.permits(&granted.join("../other")));
+    }
+}

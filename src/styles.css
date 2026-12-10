@@ -167,3 +167,6 @@ dialog::backdrop { background: #09091078; }
 .dialog-body .shortcut-fields label { grid-template-columns: 1fr 160px; align-items: center; }
 .dialog-body .shortcut-fields input { font-family: var(--editor-font); }
 .dialog-body .field-error { color: var(--danger); }
+.metrics { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; }
+.metrics dt { color: var(--muted); overflow-wrap: anywhere; }
+.metrics dd { text-align: right; font-family: var(--editor-font); }

@@ -6,15 +6,17 @@ import type { Extension, TransactionSpec } from '@codemirror/state'
 import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { getCM, Vim, vim } from '@replit/codemirror-vim'
+import { exEntries } from './bindings'
 import { detectLanguage, loadLanguage, plainText } from './languages'
 import { defaultFormat, fileName, isDescendant } from './native'
 import type { Format, Opened } from './native'
+import type { SavedTab } from './session'
 import type { Settings } from './settings'
 
 export type ExAction = 'save' | 'close' | 'saveClose' | 'discard'
 export type Mode = 'NORMAL' | 'INSERT' | 'VISUAL' | 'VISUAL LINE' | 'VISUAL BLOCK' | 'COMMAND' | 'REPLACE' | 'EDIT'
 export type Tab = { id: string; name: string; path: string | null; dirty: boolean; external?: boolean; format: Format; language: string }
-type Buffer = { tab: Tab; state: EditorState; saved: Text; savedFormat: Format; revision: string | null; large: boolean; autoLanguage: boolean }
+type Buffer = { tab: Tab; state: EditorState; saved: Text; savedFormat: Format; revision: string | null; large: boolean; unknownBase: boolean; autoLanguage: boolean }
 type Status = { mode: Mode; line: number; column: number; percent: number }
 
 const options = new Compartment()
@@ -111,11 +113,13 @@ export class Workspace {
   private tabs: Tab[] = []
   private status: Status = { mode: 'NORMAL', line: 1, column: 1, percent: 0 }
   private tabListeners = new Set<() => void>()
+  private changeListeners = new Set<() => void>()
   private statusListeners = new Set<() => void>()
   private view: EditorView | undefined
   private mounts = new Map<EditorView, string>()
   private current: string | null = null
   private serial = 0
+  private exMappings: string[] = []
 
   constructor(private settings: Settings, private onError: (error: unknown) => void) {}
 
@@ -128,6 +132,13 @@ export class Workspace {
     this.tabListeners.add(listener)
     return () => { this.tabListeners.delete(listener) }
   }
+  subscribeChanges = (listener: () => void) => {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
+  }
+  private publishChanges() {
+    for (const listener of this.changeListeners) listener()
+  }
   subscribeStatus = (listener: () => void) => {
     this.statusListeners.add(listener)
     return () => { this.statusListeners.delete(listener) }
@@ -135,6 +146,7 @@ export class Workspace {
 
   private publishTabs() {
     for (const listener of this.tabListeners) listener()
+    this.publishChanges()
   }
 
   private updateTab(buffer: Buffer, update: Partial<Tab>) {
@@ -143,13 +155,20 @@ export class Workspace {
     this.publishTabs()
   }
 
-  create(opened?: Opened): string {
+  create(opened?: Opened, snapshot?: SavedTab): string {
     const id = crypto.randomUUID()
-    const name = opened ? fileName(opened.path) : ++this.serial === 1 ? '無題' : `無題 ${this.serial}`
-    const language = detectLanguage(name)
-    const large = (opened?.bytes ?? 0) >= largeText
+    const path = snapshot ? snapshot.path : opened?.path ?? null
+    const name = path ? fileName(path) : snapshot?.name ?? (++this.serial === 1 ? '無題' : `無題 ${this.serial}`)
+    const ordinal = /^無題(?: (\d+))?$/.exec(name)
+    if (ordinal) this.serial = Math.max(this.serial, Number(ordinal[1] ?? 1))
+    const knownLanguage = snapshot && !snapshot.autoLanguage ? snapshot.language : detectLanguage(name)
+    const restoredEdit = Boolean(snapshot?.dirty)
+    const text = snapshot?.text ?? opened?.text ?? ''
+    const length = text.length
+    const large = Math.max(length, opened?.bytes ?? 0) >= largeText
     const state = EditorState.create({
-      doc: opened?.text ?? '',
+      doc: text,
+      selection: { anchor: Math.min(length, snapshot?.anchor ?? 0), head: Math.min(length, snapshot?.head ?? 0) },
       extensions: [
         history(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
         EditorState.allowMultipleSelections.of(true), indentUnit.of('  '),
@@ -166,12 +185,39 @@ export class Workspace {
         placeholder('メモを入力…'), EditorView.contentAttributes.of({ 'aria-label': 'テキストエディタ', spellcheck: 'false' }),
       ],
     })
-    const tab: Tab = { id, name, path: opened?.path ?? null, dirty: false, format: opened?.format ?? defaultFormat, language }
-    this.buffers.set(id, { tab, state, saved: state.doc, savedFormat: tab.format, revision: opened?.revision ?? null, large, autoLanguage: true })
+    const revision = restoredEdit ? snapshot?.revision ?? null : opened?.revision ?? snapshot?.revision ?? null
+    const originalMatches = Boolean(opened && opened.revision === revision)
+    const format = (restoredEdit ? snapshot?.format : opened?.format ?? snapshot?.format) ?? defaultFormat
+    const tab: Tab = {
+      id, name, path, dirty: restoredEdit, format, language: knownLanguage,
+      external: Boolean(path && (!opened || restoredEdit && !originalMatches)),
+    }
+    const saved = restoredEdit
+      ? originalMatches && opened ? Text.of(opened.text.split('\n')) : Text.empty
+      : state.doc
+    this.buffers.set(id, {
+      tab, state, saved, savedFormat: restoredEdit ? snapshot?.savedFormat ?? format : format, revision, large,
+      unknownBase: restoredEdit && path !== null && !originalMatches,
+      autoLanguage: snapshot?.autoLanguage ?? true,
+    })
     this.tabs = [...this.tabs, tab]
     this.publishTabs()
     this.configureSyntax(id)
     return id
+  }
+
+  snapshot(): SavedTab[] {
+    return this.tabs.flatMap(tab => {
+      const buffer = this.buffers.get(tab.id)
+      if (!buffer) return []
+      const { anchor, head } = buffer.state.selection.main
+      return [{
+        path: tab.path, name: tab.name, format: tab.format, savedFormat: buffer.savedFormat,
+        language: tab.language, autoLanguage: buffer.autoLanguage, revision: buffer.revision,
+        text: tab.dirty || !tab.path ? buffer.state.doc.toString() : null,
+        dirty: tab.dirty, anchor, head,
+      }]
+    })
   }
 
   close(id: string) {
@@ -193,16 +239,18 @@ export class Workspace {
   markSaved(id: string, path: string, revision: string, saved: Text, format: Format) {
     const buffer = this.buffers.get(id)
     if (!buffer) return
+    buffer.unknownBase = false
     buffer.saved = saved
     buffer.savedFormat = format
     buffer.revision = revision
     const name = fileName(path)
-    const language = buffer.autoLanguage ? detectLanguage(name) : buffer.tab.language
+    const previousLanguage = buffer.tab.language
+    const language = buffer.autoLanguage ? detectLanguage(name) : previousLanguage
     this.updateTab(buffer, {
       path, name, language, external: false,
       dirty: !buffer.state.doc.eq(saved) || !sameFormat(buffer.tab.format, format),
     })
-    this.configureSyntax(id)
+    if (previousLanguage !== language) this.configureSyntax(id)
   }
 
   markExternal(id: string, external: boolean) {
@@ -224,6 +272,7 @@ export class Workspace {
     })
     this.updateTab(buffer, { format })
     this.markSaved(id, opened.path, revision, buffer.state.doc, format)
+    this.configureSyntax(id)
   }
 
   relocate(source: string, target: string) {
@@ -248,7 +297,7 @@ export class Workspace {
   changeFormat(id: string, format: Format) {
     const buffer = this.buffers.get(id)
     if (!buffer) return
-    this.updateTab(buffer, { format, dirty: !buffer.state.doc.eq(buffer.saved) || !sameFormat(format, buffer.savedFormat) })
+    this.updateTab(buffer, { format, dirty: buffer.unknownBase || !buffer.state.doc.eq(buffer.saved) || !sameFormat(format, buffer.savedFormat) })
   }
 
   changeLanguage(id: string, language: string) {
@@ -276,6 +325,15 @@ export class Workspace {
   configure(settings: Settings) {
     const previous = this.settings
     this.settings = settings
+    if (settings.exAliases !== previous.exAliases || this.exMappings.length === 0) {
+      for (const alias of this.exMappings) Vim.unmap(alias, '')
+      this.exMappings = exEntries.flatMap(([id, item]) => {
+        const alias = settings.exAliases[id]
+        if (!alias) return []
+        Vim.map(alias, item.command, '')
+        return [alias]
+      })
+    }
     for (const [id, buffer] of this.buffers) {
       const effects = []
       if (previous.vim !== settings.vim) effects.push(vimMode.reconfigure(settings.vim ? vim() : []))
@@ -301,6 +359,8 @@ export class Workspace {
     exHandlers.set(view, handleEx)
     view.setState(buffer.state)
     this.observeVim(view)
+    const head = buffer.state.selection.main.head
+    if (head) view.dispatch({ effects: EditorView.scrollIntoView(head) })
   }
 
   detach(view: EditorView) {
@@ -347,9 +407,10 @@ export class Workspace {
       if (oldVim !== getCM(view)) this.observeVim(view)
     }
     if (transactions.some(tr => tr.docChanged)) {
-      const dirty = !state.doc.eq(buffer.saved) || !sameFormat(buffer.tab.format, buffer.savedFormat)
+      const dirty = buffer.unknownBase || !state.doc.eq(buffer.saved) || !sameFormat(buffer.tab.format, buffer.savedFormat)
       if (dirty !== buffer.tab.dirty) this.updateTab(buffer, { dirty })
     }
+    if (transactions.some(tr => tr.docChanged || tr.selection)) this.publishChanges()
     if (!origin || origin === this.view || this.current === id) this.refreshStatus()
   }
 

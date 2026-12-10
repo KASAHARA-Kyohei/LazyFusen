@@ -85,3 +85,28 @@ export function keyboardChord(event: KeyboardEvent, mapMeta = false) {
 
 export const matching = (bindings: ShortcutMap, prefix: string[]) =>
   bindings.filter(binding => prefix.every((key, index) => binding.sequence[index] === key))
+
+export const exCommands = {
+  write: { label: '保存の Ex コマンド', command: ':w' },
+  quit: { label: '閉じる Ex コマンド', command: ':q' },
+  writeQuit: { label: '保存して閉じる Ex コマンド', command: ':wq' },
+  forceQuit: { label: '破棄して閉じる Ex コマンド', command: ':q!' },
+} as const
+
+export type ExAliases = Partial<Record<keyof typeof exCommands, string>>
+export const exEntries = Object.entries(exCommands) as [keyof typeof exCommands, (typeof exCommands)[keyof typeof exCommands]][]
+
+export function validateExAliases(input: ExAliases) {
+  const reserved = new Set([':w', ':write', ':q', ':quit', ':wq', ':q!'])
+  const aliases: ExAliases = {}
+  for (const [id, entry] of exEntries) {
+    const alias = input[id]?.trim().toLowerCase()
+    if (!alias) continue
+    if (!/^:[a-z][a-z0-9_]{1,23}$/.test(alias) || reserved.has(alias)) {
+      throw new Error(`${entry.label}には重複しない名前を指定してください（例 :memo）`)
+    }
+    aliases[id] = alias
+    reserved.add(alias)
+  }
+  return aliases
+}

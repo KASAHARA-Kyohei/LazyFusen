@@ -1,12 +1,12 @@
 import { redo, undo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
-import { listen } from '@tauri-apps/api/event'
+import { listen, TauriEvent } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Moon, PanelLeft, Plus, Sun, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import logo from '../assets/logo.svg'
-import { keyboardChord, validateBindings } from './bindings'
+import { keyboardChord, validateBindings, validateExAliases } from './bindings'
 import type { Shortcut } from './bindings'
 import { KeyboardGuide, ShortcutSettings, useKeyboardGuide } from './KeyboardGuide'
 import { EditorPane } from './EditorPane'
@@ -14,15 +14,19 @@ import { composing, Workspace } from './editor'
 import type { ExAction, Tab } from './editor'
 import { languageNames } from './languages'
 import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeFile } from './native'
-import type { Encoding, Ending, SearchHit } from './native'
+import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
 import { persistSettings, readSettings } from './settings'
-import { ConfirmDialog, MenuBar, TabStrip } from './ui'
+import { BackupQueue } from './session'
+import type { Restore, SavedSession } from './session'
+import { ConfirmDialog, MenuBar, Modal, TabStrip } from './ui'
 import type { DialogSpec, MenuGroup } from './ui'
 import './styles.css'
 
 const Explorer = lazy(() => import('./Explorer'))
 const Picker = lazy(() => import('./Picker'))
+type Metrics = { startupMs: number | null; memoryBytes: number | null }
+type OpenMetrics = { name: string; elapsedMs: number; bytes: number }
 type Pane = 'primary' | 'secondary'
 type Layout = {
   primary: string; secondary: string | null; pane: Pane; split: 'horizontal' | 'vertical' | null
@@ -76,6 +80,27 @@ export function App() {
   const [diskVersion, setDiskVersion] = useState(0)
   const [picker, setPicker] = useState<PickerKind | null>(null)
   const [shortcutSettings, setShortcutSettings] = useState(false)
+  const [restored, setRestored] = useState(!desktop)
+  const [metrics, setMetrics] = useState<Metrics | null>(null)
+  const [lastOpen, setLastOpen] = useState<OpenMetrics | null>(null)
+  const closing = useRef(false)
+  const sessionFailed = useRef(false)
+  const initialTab = useRef(layout.primary)
+  const [backup] = useState(() => new BackupQueue(
+    () => native('save_session', { session: sessionSnapshot.current() }),
+    error => setNotice(`復元用バックアップを保存できませんでした。 ${nativeError(error).message}`),
+  ))
+  const sessionSnapshot = useRef<() => SavedSession>(() => { throw new Error('セッションを初期化しています') })
+  sessionSnapshot.current = () => {
+    const ordered = workspace.getTabs()
+    const data = {
+      version: 1 as const, tabs: workspace.snapshot(),
+      primary: Math.max(0, ordered.findIndex(item => item.id === layout.primary)),
+      secondary: layout.secondary ? ordered.findIndex(item => item.id === layout.secondary) : null,
+      activeSecondary: layout.pane === 'secondary', split: layout.split, root, recent, explorer, explorerWidth,
+    }
+    return data
+  }
   const views = useRef<Partial<Record<Pane, EditorView>>>({})
   const pendingFocus = useRef<Pane | null>('primary')
   const saving = useRef(new Set<string>())
@@ -141,6 +166,7 @@ export function App() {
     const pending = pendingOpen.current.get(path)
     if (pending) return pending
     const task = readFile(path).then(opened => {
+      setLastOpen({ name: fileName(opened.path), elapsedMs: opened.elapsedMs, bytes: opened.bytes })
       const sameFile = workspace.getTabs().find(item => item.path === opened.path)
       return sameFile?.id ?? workspace.create(opened)
     }).catch(error => {
@@ -161,10 +187,7 @@ export function App() {
       activate(id)
       const canonical = workspace.getBuffer(id)?.tab.path
       if (canonical) remember(canonical)
-      if (line) {
-        workspace.jump(id, line)
-        requestAnimationFrame(() => workspace.jump(id, line))
-      }
+      if (line) workspace.jump(id, line)
     }
     return id
   }
@@ -187,19 +210,104 @@ export function App() {
   const handlePaths = useRef(openPaths)
   handlePaths.current = openPaths
 
+  const closeRef = useRef<() => void>(() => {})
+  closeRef.current = () => {
+    if (closing.current) return
+    if (!restored) { setNotice('前回のセッションを読み込んでいます'); return }
+    closing.current = true
+    void (async () => {
+      try {
+        if (sessionFailed.current) throw new Error('前回のバックアップを読み込めませんでした')
+        backup.mark()
+        await backup.flush()
+      } catch (error) {
+        const answer = await ask({
+          title: 'バックアップなしで終了しますか？', message: nativeError(error).message,
+          choices: [cancelChoice, { value: 'quit', label: '終了', danger: true }],
+        })
+        if (answer.choice !== 'quit') { closing.current = false; return }
+      }
+      try { await native('close_app') } catch (error) { closing.current = false; notify(error) }
+    })()
+  }
+
   useEffect(() => {
     if (!desktop) return
     let disposed = false
-    let unlisten: (() => void) | undefined
-    void getCurrentWebview().onDragDropEvent(event => {
+    const cleanup: (() => void)[] = []
+    const subscribe = (registration: Promise<() => void>) => registration.then(stop => {
+      if (disposed) stop()
+      else cleanup.push(stop)
+    }).catch(notify)
+
+    void subscribe(getCurrentWebview().onDragDropEvent(event => {
       setDropping(event.payload.type === 'enter' || event.payload.type === 'over')
       if (event.payload.type === 'drop') void handlePaths.current(event.payload.paths)
-    }).then(stop => { if (disposed) stop(); else unlisten = stop }).catch(notify)
-    void native<string[]>('launch_paths').then(paths => {
-      if (!disposed && paths.length) return handlePaths.current(paths)
-    }).catch(notify)
-    return () => { disposed = true; unlisten?.() }
-  }, [])
+    }))
+    const launchListener = subscribe(listen<string[]>('launch-paths', event => void handlePaths.current(event.payload)))
+    void subscribe(listen('session-close', () => closeRef.current()))
+    void native('app_ready').catch(notify)
+
+    void (async () => {
+      try {
+        const { session, warning } = await native<Restore>('load_session')
+        if (disposed) return
+        if (warning) setNotice(warning)
+        if (session) {
+          const readForRestore = (path: string | null) => path ? readFile(path).catch(() => undefined) : Promise.resolve(undefined)
+          const loaded: (Opened | undefined)[] = []
+          for (let i = 0; i < session.tabs.length; i += 4) {
+            loaded.push(...await Promise.all(session.tabs.slice(i, i + 4).map(tab => readForRestore(tab.path))))
+          }
+          if (disposed) return
+          const placeholder = workspace.getBuffer(initialTab.current)
+          const untouched = workspace.getTabs().length === 1 && placeholder && !placeholder.tab.dirty
+          const ids = session.tabs.map((tab, i) => workspace.create(loaded[i], tab))
+          if (untouched && ids.length) {
+            workspace.close(initialTab.current)
+            const primary = ids[session.primary] ?? ids[0]
+            const secondary = session.secondary !== null && session.split ? ids[session.secondary] ?? null : null
+            const split = session.split === 'horizontal' || session.split === 'vertical' ? session.split : null
+            const pane = session.activeSecondary && secondary ? 'secondary' : 'primary'
+            pendingFocus.current = pane
+            setInsertId(null)
+            setLayout({ primary, secondary, pane, split: secondary ? split : null })
+          }
+          setRoot(current => current ?? session.root)
+          setRecent(current => [...new Set([...current, ...session.recent])].slice(0, 60))
+          setExplorer(current => current || session.explorer && Boolean(session.root))
+          setExplorerWidth(width => width === 240 ? Math.min(460, Math.max(175, session.explorerWidth)) : width)
+        }
+      } catch (error) {
+        sessionFailed.current = true
+        setNotice(`前回のセッションを復元できませんでした。 ${nativeError(error).message}`)
+      } finally {
+        if (!disposed) setRestored(true)
+      }
+      await launchListener
+      if (!disposed) {
+        try { await handlePaths.current(await native<string[]>('launch_paths')) }
+        catch (error) { notify(error) }
+      }
+    })()
+
+    return () => { disposed = true; cleanup.forEach(stop => stop()) }
+  }, [workspace])
+
+  useEffect(() => {
+    if (!desktop || !restored || sessionFailed.current) return
+    const unsubscribe = workspace.subscribeChanges(backup.mark)
+    let disposed = false
+    const cleanup: (() => void)[] = []
+    for (const event of [TauriEvent.WINDOW_MOVED, TauriEvent.WINDOW_RESIZED]) {
+      void listen(event, backup.mark).then(stop => { if (disposed) stop(); else cleanup.push(stop) }).catch(notify)
+    }
+    return () => { disposed = true; unsubscribe(); cleanup.forEach(stop => stop()); backup.cancel() }
+  }, [backup, restored, workspace])
+
+  useEffect(() => {
+    if (desktop && restored && !sessionFailed.current) backup.mark()
+  }, [backup, restored, root, recent, explorer, explorerWidth, layout])
 
   const watchKey = JSON.stringify([...new Set([root, ...expandedWatches, ...tabs.map(item => item.path)].filter(Boolean))])
   useEffect(() => {
@@ -268,10 +376,10 @@ export function App() {
     finally { operation.current = false }
   }
 
-  async function save(id = active, saveAs = false) {
+  async function save(id = active, saveAs = false, automatic = false) {
     if (saving.current.has(id)) return false
     const buffer = workspace.getBuffer(id)
-    if (!buffer) return false
+    if (!buffer || automatic && (!buffer.tab.path || !buffer.tab.dirty || buffer.tab.external)) return false
     saving.current.add(id)
     try {
       const path = saveAs || !buffer.tab.path
@@ -292,6 +400,11 @@ export function App() {
       } catch (error) {
         const conflict = nativeError(error)
         if (conflict.kind !== 'conflict') throw error
+        if (automatic) {
+          workspace.markExternal(id, true)
+          setNotice(`${buffer.tab.name} が外部で変わりました。手動で保存してください。`)
+          return false
+        }
         const answer = await ask({
           title: conflict.revision ? '外部の変更を上書きしますか？' : '削除されたファイルを作り直しますか？',
           message: path,
@@ -308,9 +421,29 @@ export function App() {
       return false
     } finally {
       saving.current.delete(id)
-      workspace.getView()?.focus()
+      if (!automatic) workspace.getView()?.focus()
     }
   }
+
+  const automaticSave = useRef<(id: string) => Promise<boolean>>(async () => false)
+  automaticSave.current = id => save(id, false, true)
+  useEffect(() => {
+    if (!desktop || !restored || !settings.autoSave) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function schedule() {
+      if (timer !== undefined) clearTimeout(timer)
+      if (!workspace.getTabs().some(tab => tab.path && tab.dirty && !tab.external)) return
+      timer = setTimeout(() => {
+        if (closing.current) return
+        for (const tab of workspace.getTabs()) {
+          if (tab.path && tab.dirty && !tab.external) void automaticSave.current(tab.id)
+        }
+      }, 1200)
+    }
+    const unsubscribe = workspace.subscribeChanges(schedule)
+    schedule()
+    return () => { clearTimeout(timer); unsubscribe() }
+  }, [restored, settings.autoSave, workspace])
 
   async function close(id = active, force = false) {
     const buffer = workspace.getBuffer(id)
@@ -465,7 +598,7 @@ export function App() {
       { label: '最近開いたファイル', run: () => void showPicker('recent') },
       { label: '保存', shortcut: keys.bindings.find(item => item.id === 'save')?.sequence.join(' '), run: () => void save() },
       { label: '名前を付けて保存…', shortcut: `${mod}Shift+S`, run: () => void save(active, true) },
-      { label: 'タブを閉じる', shortcut: `${mod}W`, run: () => void close() },
+      { label: 'タブを閉じる', shortcut: 'Ctrl+W', run: () => void close() },
     ] },
     { title: '編集', items: [
       { label: '元に戻す', shortcut: `${mod}Z`, run: () => withView(undo) },
@@ -483,6 +616,8 @@ export function App() {
       { label: '左右に分割', run: () => split('vertical') },
       ...(layout.split ? [{ label: '分割を解除', run: closeSplit }] : []),
       { label: 'コマンドパレット', shortcut: keys.bindings.find(item => item.id === 'palette')?.sequence.join(' '), run: () => void showPicker('commands') },
+      { label: 'パフォーマンス…', run: () => void native<Metrics>('app_metrics').then(setMetrics).catch(notify) },
+      { label: '既存ファイルを自動保存', checked: settings.autoSave, run: () => setSettings(current => ({ ...current, autoSave: !current.autoSave })) },
       { label: 'キーバインド設定…', run: () => setShortcutSettings(true) },
       { label: 'ダークテーマ', checked: settings.theme === 'dark', run: toggleTheme },
       { label: '折り返し', checked: settings.wrap, run: () => setSettings(current => ({ ...current, wrap: !current.wrap })) },
@@ -501,8 +636,9 @@ export function App() {
 
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {})
   keyHandler.current = event => {
-    if (composing(event) || workspace.getView()?.compositionStarted && event.target instanceof Element
-      && event.target.closest('.editor-host') || event.defaultPrevented || dialogResolver.current || picker || shortcutSettings) return
+    const inEditor = event.target instanceof Element && event.target.closest('.editor-host')
+    if (composing(event) || inEditor && workspace.getView()?.compositionStarted || event.defaultPrevented
+      || dialogResolver.current || picker || shortcutSettings || metrics || closing.current) return
     const chord = keyboardChord(event)
     const global = keys.bindings.find(binding => binding.scope === 'global' && (
       binding.sequence[0] === chord || mac && binding.sequence[0] === keyboardChord(event, true)))
@@ -515,7 +651,7 @@ export function App() {
     if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
     const key = event.key.toLowerCase()
     const action = ({
-      n: newTab, o: () => void chooseOpen(), w: () => void close(), s: () => { if (event.shiftKey) void save(active, true) },
+      n: newTab, o: () => void chooseOpen(), w: () => void close(), s: event.shiftKey ? () => void save(active, true) : undefined,
       f: () => withView(openSearchPanel), '+': () => font(1), '=': () => font(1), '-': () => font(-1),
     } as Record<string, (() => void) | undefined>)[key]
     if (action) { event.preventDefault(); event.stopPropagation(); action() }
@@ -579,11 +715,24 @@ export function App() {
         onOpen={(hit: SearchHit) => void openEntry(hit.path, hit.line)}
         onClose={() => { setPicker(null); requestAnimationFrame(() => focusEditor()) }} />
     </Suspense>}
-    {shortcutSettings && <ShortcutSettings overrides={settings.bindings}
-      save={values => {
+    {metrics && <Modal title="パフォーマンス" cancel={() => setMetrics(null)}>
+      <div className="dialog-body">
+        <h2>パフォーマンス</h2>
+        <dl className="metrics">
+          <dt>起動からエディタ準備</dt><dd>{metrics.startupMs === null ? '計測中' : `${metrics.startupMs.toFixed(1)} ms`}</dd>
+          <dt>アプリ本体のメモリ</dt><dd>{metrics.memoryBytes === null ? '取得できません' : `${(metrics.memoryBytes / 1024 / 1024).toFixed(1)} MiB`}</dd>
+          <dt>最後に開いたファイルの読み込み</dt><dd>{lastOpen ? `${lastOpen.elapsedMs.toFixed(1)} ms` : 'ファイルを開いてください'}</dd>
+          {lastOpen && <><dt>{lastOpen.name}</dt><dd>{lastOpen.bytes.toLocaleString()} B</dd></>}
+        </dl>
+        <div className="dialog-actions"><button type="button" onClick={() => setMetrics(null)}>閉じる</button></div>
+      </div>
+    </Modal>}
+    {shortcutSettings && <ShortcutSettings overrides={settings.bindings} aliases={settings.exAliases}
+      save={(values, commands) => {
         const bindings = validateBindings(values)
+        const exAliases = validateExAliases(commands)
         keys.cancel()
-        setSettings(current => ({ ...current, bindings }))
+        setSettings(current => ({ ...current, bindings, exAliases }))
         setShortcutSettings(false)
         requestAnimationFrame(() => focusEditor())
       }}

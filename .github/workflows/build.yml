@@ -1,0 +1,108 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, platform: windows-x64 }
+          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: macos-15-intel, platform: macos-x64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: rustc --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo check --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Verify release version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const fs = require('node:fs');
+          const pkg = require('./package.json').version;
+          const tauri = require('./src-tauri/tauri.conf.json').version;
+          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "([^"]+)"$/m)?.[1];
+          if (process.env.GITHUB_REF_NAME !== `v${pkg}` || pkg !== tauri || pkg !== cargo) {
+            throw new Error('The release tag and application versions must agree');
+          }
+          JS
+
+      - name: Build NSIS and portable archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = "src-tauri/target/x86_64-pc-windows-msvc/release"
+          New-Item -ItemType Directory -Path packages | Out-Null
+          Copy-Item "$release/bundle/nsis/*-setup.exe" packages/
+          Compress-Archive -Path "$release/lazyfusen.exe" -DestinationPath packages/LazyFusen-windows-x64-portable.zip
+
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          pnpm tauri build --bundles app,dmg --ci -- --locked
+          mkdir packages
+          cp src-tauri/target/release/bundle/dmg/*.dmg packages/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LazyFusen-${{ matrix.platform }}
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: LazyFusen-*
+          path: packages
+          merge-multiple: true
+      - name: Upload packages to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd packages
+          sha256sum ./*.exe ./*.zip ./*.dmg > SHA256SUMS.txt
+          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"; then
+            if [ "$draft" != "true" ]; then
+              echo "Release $TAG has already been published."
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$TAG" ./*.exe ./*.zip ./*.dmg SHA256SUMS.txt --clobber

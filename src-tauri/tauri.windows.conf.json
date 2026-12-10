@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "windows": {
+      "minimumWebview2Version": "111.0.1661.0",
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Japanese", "English"],
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  }
+}

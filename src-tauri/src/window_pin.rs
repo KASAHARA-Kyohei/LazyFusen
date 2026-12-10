@@ -32,14 +32,15 @@ pub fn is_pinned(window: &WebviewWindow) -> bool {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{pin_error, FileResult, WebviewWindow};
-    use objc2::{rc::Retained, MainThreadMarker};
+    use crate::window_appearance::with_appkit_window;
+    use objc2::MainThreadMarker;
     use objc2_app_kit::{
         NSApp, NSApplicationActivationPolicy as Policy, NSStatusWindowLevel, NSWindow,
         NSWindowCollectionBehavior as Behavior,
     };
     use objc2_foundation::NSProcessInfo;
     use std::sync::Mutex;
-    use tauri::{async_runtime::channel, Manager};
+    use tauri::Manager;
 
     #[derive(Default)]
     pub struct OriginalWindowState(Mutex<Option<(Behavior, isize, Policy)>>);
@@ -53,26 +54,18 @@ mod macos {
     }
 
     pub async fn set_pinned(window: WebviewWindow, pinned: bool) -> FileResult<()> {
-        let (sender, mut receiver) = channel(1);
-        let target = window.clone();
-        window
-            .run_on_main_thread(move || {
-                let _ = sender.try_send(update_window(&target, pinned));
-            })
-            .map_err(pin_error)?;
-        receiver
-            .recv()
-            .await
-            .ok_or_else(|| pin_error("ウィンドウが閉じられました"))?
+        with_appkit_window(window, move |window, native, main| {
+            update_window(window, native, main, pinned)
+        })
+        .await
     }
 
-    fn update_window(window: &WebviewWindow, pinned: bool) -> FileResult<()> {
-        let main = MainThreadMarker::new().ok_or_else(|| pin_error("メインスレッドが必要です"))?;
-        let handle = window.ns_window().map_err(pin_error)?.cast::<NSWindow>();
-        // SAFETY: Tauri gives us its live NSWindow on the main thread. Retain it
-        // here so it stays alive even if AppKit dispatches window events below.
-        let native = unsafe { Retained::retain(handle) }
-            .ok_or_else(|| pin_error("ウィンドウがありません"))?;
+    fn update_window(
+        window: &WebviewWindow,
+        native: &NSWindow,
+        main: MainThreadMarker,
+        pinned: bool,
+    ) -> FileResult<()> {
         let app = NSApp(main);
         let state = window.state::<OriginalWindowState>();
         let mut original = state.0.lock().map_err(pin_error)?;

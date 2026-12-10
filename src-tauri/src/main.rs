@@ -5,6 +5,7 @@ mod files;
 mod launch;
 mod search;
 mod session;
+mod window_appearance;
 mod window_pin;
 mod window_shortcut;
 
@@ -222,6 +223,7 @@ fn main() {
             session::app_ready,
             session::app_metrics,
             session::close_app,
+            window_appearance::set_window_opacity,
             window_pin::set_window_pinned,
             window_shortcut::set_window_shortcut
         ])

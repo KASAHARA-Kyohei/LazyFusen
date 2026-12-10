@@ -15,12 +15,14 @@ export type Settings = {
   autoSave: boolean
   alwaysOnTop: boolean
   windowShortcut: string | null
+  windowOpacity: number
 }
 
 export const cursorAnimationMaxMs = 160
 export const scrollAnimationMaxMs = 320
+export const windowOpacityMin = 50
 
-export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false, windowShortcut: defaultWindowShortcut }
+export const defaults: Settings = { theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false, windowShortcut: defaultWindowShortcut, windowOpacity: 100 }
 
 function readDuration(value: unknown, fallback: number, maximum: number) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -39,6 +41,7 @@ export function readSettings(): Settings {
       alwaysOnTop: value.alwaysOnTop === true,
       windowShortcut: value.windowShortcut === null ? null : typeof value.windowShortcut === 'string'
         ? normalizeWindowShortcut(value.windowShortcut) ?? defaults.windowShortcut : defaults.windowShortcut,
+      windowOpacity: Math.max(windowOpacityMin, Math.round(readDuration(value.windowOpacity, defaults.windowOpacity, 100))),
       bindings: validateBindings(value.bindings ?? {}),
       exAliases: validateExAliases(value.exAliases ?? {}),
     }

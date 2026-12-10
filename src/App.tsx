@@ -17,7 +17,7 @@ import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescend
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
 import type { CreationRequest } from './Explorer'
-import { cursorAnimationMaxMs, persistSettings, readSettings, scrollAnimationMaxMs } from './settings'
+import { cursorAnimationMaxMs, persistSettings, readSettings, scrollAnimationMaxMs, windowOpacityMin } from './settings'
 import { BackupQueue } from './session'
 import type { Restore, SavedSession } from './session'
 import { ConfirmDialog, MenuBar, Modal, TabStrip } from './ui'
@@ -40,6 +40,8 @@ const motionOptions = {
 
 const cancelChoice = { value: 'cancel', label: 'キャンセル' }
 const mac = /Mac/.test(navigator.platform)
+const windows = /Win/.test(navigator.platform)
+const supportsWindowOpacity = desktop && (mac || windows)
 const mod = mac ? '⌘' : 'Ctrl+'
 
 const compactWindow = window.matchMedia('(max-width: 639px)')
@@ -100,6 +102,11 @@ export function App() {
   const pickerFromExplorer = useRef(false)
   const [shortcutSettings, setShortcutSettings] = useState(false)
   const [motionSettings, setMotionSettings] = useState<keyof typeof motionOptions | null>(null)
+  const [opacitySettings, setOpacitySettings] = useState(false)
+  const [opacityPreview, setOpacityPreview] = useState<number | null>(null)
+  const [opacityError, setOpacityError] = useState('')
+  const opacityUpdate = useRef(Promise.resolve())
+  const opacity = opacityPreview ?? settings.windowOpacity
   const motionOption = motionSettings ? motionOptions[motionSettings] : undefined
   const motionDuration = motionOption ? settings[motionOption.setting] : 0
   const [restored, setRestored] = useState(!desktop)
@@ -184,6 +191,36 @@ export function App() {
 
   function notify(error: unknown) { setNotice(nativeError(error).message) }
 
+  useLayoutEffect(() => {
+    if (!desktop || !windows) return
+    const root = document.documentElement
+    root.toggleAttribute('data-window-translucent', settings.windowOpacity < 100)
+    root.style.setProperty('--window-opacity', String(settings.windowOpacity / 100))
+  }, [settings.windowOpacity])
+
+  function changeWindowOpacity(percent: number, restoring = false) {
+    setOpacityPreview(percent)
+    setOpacityError('')
+    const update: Promise<void> = opacityUpdate.current.then(async () => {
+      if (opacityUpdate.current !== update) return
+      if (mac) await native('set_window_opacity', { percent })
+      setSettings(current => current.windowOpacity === percent ? current : { ...current, windowOpacity: percent })
+    }).catch(error => {
+      if (restoring) {
+        setSettings(current => ({ ...current, windowOpacity: 100 }))
+        notify(error)
+      } else if (opacityUpdate.current === update) setOpacityError(nativeError(error).message)
+    }).finally(() => {
+      if (opacityUpdate.current === update) setOpacityPreview(null)
+    })
+    opacityUpdate.current = update
+  }
+
+  function closeOpacitySettings() {
+    setOpacitySettings(false)
+    requestAnimationFrame(() => focusEditor())
+  }
+
   async function changeWindowPin(pinned: boolean, restoring = false) {
     setPinPending(true)
     try {
@@ -199,6 +236,7 @@ export function App() {
 
   const restoreWindowSettings = useEffectEvent(() => {
     if (settings.alwaysOnTop) void changeWindowPin(true, true)
+    if (mac && settings.windowOpacity < 100) changeWindowOpacity(settings.windowOpacity, true)
     if (settings.windowShortcut) {
       void native('set_window_shortcut', { shortcut: settings.windowShortcut }).catch(notify)
     }
@@ -718,6 +756,10 @@ export function App() {
     { title: '表示', items: [
       { label: 'エクスプローラー', checked: explorerVisible, run: toggleExplorer },
       ...(desktop ? [{ label: '常に手前に表示', checked: settings.alwaysOnTop, disabled: pinPending, run: toggleWindowPin }] : []),
+      ...(supportsWindowOpacity ? [{ label: 'ウィンドウの不透明度…', run: () => {
+        setOpacityError('')
+        setOpacitySettings(true)
+      } }] : []),
       { label: '上下に分割', run: () => split('horizontal') },
       { label: '左右に分割', run: () => split('vertical') },
       ...(layout.split ? [{ label: '分割を解除', run: closeSplit }] : []),
@@ -746,7 +788,7 @@ export function App() {
   keyHandler.current = event => {
     const inEditor = event.target instanceof Element && event.target.closest('.editor-host')
     if (composing(event) || inEditor && workspace.getView()?.compositionStarted || event.defaultPrevented
-      || dialogResolver.current || picker || shortcutSettings || motionSettings || metrics || closing.current) return
+      || dialogResolver.current || picker || shortcutSettings || motionSettings || opacitySettings || metrics || closing.current) return
     const chord = keyboardChord(event)
     const global = keys.bindings.find(binding => binding.scope === 'global' && (
       binding.sequence[0] === chord || mac && binding.sequence[0] === keyboardChord(event, true)))
@@ -859,7 +901,7 @@ export function App() {
     {motionOption && <Modal title={motionOption.title} cancel={closeMotionSettings}>
       <div className="dialog-body">
         <h2>{motionOption.title}</h2>
-        <div className="motion-settings">
+        <div className="range-settings">
           <label htmlFor={motionOption.setting}>{motionOption.label}</label>
           <output htmlFor={motionOption.setting}>{motionDuration ? `${motionDuration} ms` : 'オフ'}</output>
           <input id={motionOption.setting} type="range" min={0} max={motionOption.max} step={10} data-autofocus
@@ -868,6 +910,23 @@ export function App() {
             onChange={event => setSettings(current => ({ ...current, [motionOption.setting]: event.target.valueAsNumber }))} />
         </div>
         <div className="dialog-actions"><button className="primary" type="button" onClick={closeMotionSettings}>閉じる</button></div>
+      </div>
+    </Modal>}
+    {opacitySettings && <Modal title="ウィンドウの不透明度" cancel={closeOpacitySettings}>
+      <div className="dialog-body">
+        <h2>ウィンドウの不透明度</h2>
+        <div className="range-settings">
+          <label htmlFor="window-opacity">不透明度</label>
+          <output htmlFor="window-opacity">{opacity}%</output>
+          <input id="window-opacity" type="range" min={windowOpacityMin} max={100} step={1} data-autofocus
+            value={opacity} aria-valuetext={`${opacity}%`}
+            onChange={event => changeWindowOpacity(event.target.valueAsNumber)} />
+        </div>
+        {opacityError && <p className="field-error" role="alert">{opacityError}</p>}
+        <div className="dialog-actions">
+          <button type="button" onClick={() => changeWindowOpacity(100)}>100%に戻す</button>
+          <button className="primary" type="button" onClick={closeOpacitySettings}>閉じる</button>
+        </div>
       </div>
     </Modal>}
     {shortcutSettings && <ShortcutSettings overrides={settings.bindings} aliases={settings.exAliases}

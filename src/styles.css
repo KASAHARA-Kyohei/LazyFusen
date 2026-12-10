@@ -50,6 +50,8 @@ button, summary, select { cursor: pointer; }
 button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 kbd { font: 11px var(--editor-font); color: var(--muted); white-space: nowrap; }
 .app { height: 100%; display: flex; flex-direction: column; position: relative; }
+:root[data-window-translucent] { background: transparent; }
+:root[data-window-translucent] .app { background: var(--editor); opacity: var(--window-opacity); }
 .toolbar { display: flex; align-items: center; gap: 14px; height: 42px; flex: none; background: var(--chrome); padding: 0 12px; border-bottom: 1px solid var(--border); }
 .brand { display: flex; gap: 7px; align-items: center; letter-spacing: .025em; }
 .brand img { width: 22px; height: 22px; }
@@ -191,9 +193,9 @@ dialog::backdrop { background: #09091078; }
 .tree-key-help dt { display: flex; gap: 4px; flex-wrap: wrap; }
 .tree-key-help kbd { border: 1px solid var(--border); border-radius: 3px; padding: 1px 3px; color: var(--accent); }
 
-.motion-settings { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; align-items: center; }
-.motion-settings output { color: var(--accent); font-family: var(--editor-font); }
-.dialog-body .motion-settings input { grid-column: 1 / -1; accent-color: var(--accent); padding: 0; }
+.range-settings { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; align-items: center; }
+.range-settings output { color: var(--accent); font-family: var(--editor-font); }
+.dialog-body .range-settings input { grid-column: 1 / -1; accent-color: var(--accent); padding: 0; }
 
 .app[data-compact] .toolbar { position: relative; height: 34px; gap: 8px; padding-inline: 8px; }
 .app[data-compact] .brand strong { display: none; }

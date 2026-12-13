@@ -7,6 +7,7 @@ import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, h
 import { tags } from '@lezer/highlight'
 import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { exEntries } from './bindings'
+import { VimClipboard } from './vimClipboard'
 import { cursorMotion } from './cursorMotion'
 import { detectLanguage, loadLanguage, plainText } from './languages'
 import { defaultFormat, fileName, isDescendant } from './native'
@@ -124,7 +125,11 @@ export class Workspace {
   private serial = 0
   private exMappings: string[] = []
 
-  constructor(private settings: Settings, private onError: (error: unknown) => void) {}
+  readonly clipboard: VimClipboard
+
+  constructor(private settings: Settings, private onError: (error: unknown) => void) {
+    this.clipboard = new VimClipboard(onError)
+  }
 
   getTabs = () => this.tabs
   getStatus = () => this.status
@@ -389,6 +394,8 @@ export class Workspace {
     statusByView.set(view, refresh)
     cm.on('vim-mode-change', refresh)
     cm.on('dialog', refresh)
+    cm.off('vim-keypress', this.clipboard.afterKey)
+    cm.on('vim-keypress', this.clipboard.afterKey)
   }
 
   update(view: EditorView, transactions: readonly Transaction[]) {

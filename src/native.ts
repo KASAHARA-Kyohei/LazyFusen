@@ -34,6 +34,9 @@ export function parentPaths(root: string, path: string) {
   return parts.map(part => { prefix += sep + part; return prefix })
 }
 
+export const readClipboard = () =>
+  desktop ? native<string>('clipboard_read') : navigator.clipboard.readText()
+
 export const writeClipboard = (text: string) =>
   desktop ? native<void>('clipboard_write', { text }) : navigator.clipboard.writeText(text)
 

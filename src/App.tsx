@@ -13,7 +13,7 @@ import { EditorPane } from './EditorPane'
 import { composing, Workspace } from './editor'
 import type { ExAction, Tab } from './editor'
 import { languageNames } from './languages'
-import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readFile, writeClipboard, writeFile } from './native'
+import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescendant, native, nativeError, readClipboard, readFile, writeClipboard, writeFile } from './native'
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
 import type { CreationRequest } from './Explorer'
@@ -589,18 +589,31 @@ export function App() {
     run(view)
   }
 
+  useEffect(() => {
+    const reset = workspace.clipboard.preferSystem
+    window.addEventListener('blur', reset)
+    document.addEventListener('copy', reset)
+    document.addEventListener('cut', reset)
+    return () => {
+      window.removeEventListener('blur', reset)
+      document.removeEventListener('copy', reset)
+      document.removeEventListener('cut', reset)
+    }
+  }, [workspace])
+
   async function clipboard(kind: 'copy' | 'cut' | 'paste') {
     const view = workspace.getView()
     if (!view) return
     const state = view.state
     try {
       if (kind === 'paste') {
-        const text = desktop ? await native<string>('clipboard_read') : await navigator.clipboard.readText()
+        const text = await readClipboard()
         if (view.state === state) view.dispatch(state.replaceSelection(text.replace(/\r\n?/g, '\n')))
       } else {
         const text = state.selection.ranges.map(range => state.sliceDoc(range.from, range.to)).join('\n')
         if (!text) return
         await writeClipboard(text)
+        workspace.clipboard.preferSystem()
         if (kind === 'cut' && view.state === state) view.dispatch(state.replaceSelection(''))
       }
       view.focus()
@@ -859,7 +872,7 @@ export function App() {
             </div>}
             <EditorPane id={id} workspace={workspace} activate={view => onPaneFocus(paneId, id, view)}
               onEx={action => onEx(action, id)} autoInsert={layout.pane === paneId && insertId === id}
-              onMount={view => mountPane(paneId, view)} onEditorKey={keys.keydown} />
+              onMount={view => mountPane(paneId, view)} onEditorKey={(event, view) => keys.keydown(event, view) || workspace.clipboard.keydown(event, view)} />
           </section>
         })}
         {keys.guide && <KeyboardGuide bindings={keys.guideBindings} prefix={keys.guide.prefix} select={keys.select} />}

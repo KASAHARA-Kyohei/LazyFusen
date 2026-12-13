@@ -28,6 +28,13 @@ Neo-tree 風エクスプローラーでは、作成・名前変更の Enter 確�
 
 [初回の GitHub Actions 実行](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/runs/48546484325)では Windows x64 のテストと NSIS・ポータブル ZIP の生成が通過しました。macOS は両アーキテクチャで DMG を生成し、その後の `lipo` 検証で失敗しました。Xcode 16.4 の `lipo` に合わせ、入力ファイルを `-verify_arch` より前に指定しました。
 
+## Issue #1〜#4 の修正
+
+- #1・#3 は Vim のヤンクと貼り付けを OS のクリップボードに接続。Chromium でクリップボードを模擬し、行・範囲のヤンク、外部テキストの貼り付け、CRLF の `2P`、削除後の貼り付け、名前付きレジスタを確認。
+- #2 は現在行の背景を半透明に変更。#4 は Markdown のリスト、引用、区切り線、URL を色分け。日本語の折り返し行を下から上へ選択し、両テーマで表示を確認。
+- ローカルで pnpm build、Vitest 8 件、cargo fmt のチェック、Rust テスト 11 件が成功。macOS arm64 の Tauri ビルド、DMG の整合性、アドホック署名を確認。Apple 公証なし。
+- この変更の GitHub Actions と Windows 実機での検証は未実施。OS と他アプリ間のコピー・貼り付けは README の手順で要確認。
+
 ## 検証が残っている項目
 
 - Windows 10 / 11 の実機で NSIS、WebView2、ポータブル ZIP、ファイル関連付け、右クリックメニュー、ごみ箱、ドロップ、Microsoft IME を確認する。[Windows 実機の確認手順](README.md#windows-実機の確認手順)

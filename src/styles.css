@@ -3,7 +3,7 @@
 :root {
   color-scheme: dark;
   --editor: #1e1e2e;
-  --editor-line: #242437;
+  --editor-line: #7e7ec11a;
   --chrome: #181825;
   --surface: #242437;
   --hover: #303047;
@@ -29,7 +29,7 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --editor: #fbfaf7;
-  --editor-line: #f3f0e9;
+  --editor-line: #ab9b6b1a;
   --chrome: #eeece5;
   --surface: #f5f2eb;
   --hover: #e9e4d8;

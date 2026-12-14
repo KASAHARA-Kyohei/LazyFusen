@@ -6,6 +6,7 @@
 <p align="center"><strong>Light as a sticky note. Powerful as Vim.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/KASAHARA-Kyohei/LazyFusen/releases"><img alt="GitHub Releases" src="https://img.shields.io/badge/download-Releases-a6e3a1"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f9e2af"></a>
   <a href="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml"><img alt="Build and test" src="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml/badge.svg?branch=main"></a>
   <img alt="Windows 10/11 and macOS" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS-89b4fa">
@@ -15,7 +16,9 @@
 
 Windows 10 / 11 と macOS 向けのテキストエディタです。初回は空の付箋にすぐ入力でき、次回からは前回のタブを復元します。Esc で NORMAL モードに切り替わり、Space を押すと次のキーの候補が出ます。表示メニューで Vim 操作をオフにできます。アプリの利用はオフラインで完結し、テレメトリーはありません。
 
-![Space でキーガイドを開き、ツリーで JSONL と Markdown を切り替えてメモを追記する様子](assets/demo.gif)
+![Space でキーガイドを開き、ツリーで JSONL と Markdown を切り替えてメモを追記する様子](assets/demo-ja.gif)
+
+初回はシステムの言語が日本語なら日本語、それ以外は英語で表示します。「表示 → Language · English」で英語に、「View → 言語 · 日本語」で日本語に切り替えられます。選択は次回起動時にも保持されます。
 
 ## インストール
 
@@ -24,7 +27,19 @@ Windows 10 / 11 と macOS 向けのテキストエディタです。初回は空
 正式版は公開後に [GitHub Releases](https://github.com/KASAHARA-Kyohei/LazyFusen/releases) から取得できます。
 
 - **Windows x64** は NSIS の `*-setup.exe` を実行してください。必要に応じて付属の WebView2 Evergreen ランタイムをオフラインで導入します。ポータブル版は ZIP を展開して `lazyfusen.exe` を起動します。ポータブル版の利用には WebView2 の事前導入が必要です。セッションはどちらもユーザーのアプリデータ領域に保存します。 [WebView2 の配布とインストール](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
-- **macOS 13.3 以降** は Apple Silicon または Intel 用 DMG から `LazyFusen.app` を「アプリケーション」へコピーします。標準ビルドはアドホック署名で、Apple の公証は付いていません。ダウンロードしたアプリを初めて起動するときは、「プライバシーとセキュリティ」で起動の許可を求められることがあります。 [Tauri の macOS 署名ガイド](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)
+- **macOS 13.3 以降** は Apple Silicon または Intel 用 DMG から `LazyFusen.app` を「アプリケーション」へコピーします。
+
+### Mac での初回起動
+
+配布版はアドホック署名で、Apple の公証は付いていません。
+
+1. Mac の種類に合う DMG を開き、**LazyFusen** を「アプリケーション」にドラッグします。コピーしたアプリをダブルクリックします。
+2. 開発元を確認できないという警告が出たら、いったん閉じます。信頼できる配布元から取得し、改ざんがないと確認できる場合に限り次に進みます。正式版では、ターミナルで `shasum -a 256 ` の後に DMG をドラッグして Enter を押し、表示された値と同じリリースの `SHA256SUMS.txt` の該当行を照合できます。
+3. **システム設定 → プライバシーとセキュリティ** を開き、「セキュリティ」欄の LazyFusen の **このまま開く** をクリックします。必要に応じて認証し、「開く」を選びます。ボタンの表示期限が過ぎた場合はアプリをもう一度起動してください。
+
+マルウェアやファイル破損の警告が出た場合は起動を中止し、入手元とファイルを確認してください。[Appleの起動手順](https://support.apple.com/ja-jp/102445)
+
+### コマンドラインから開く
 
 日本語を含むパスやスペースを含むパスは、コマンドラインでは引用符で囲みます。
 

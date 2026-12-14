@@ -6,6 +6,7 @@
 <p align="center"><strong>Light as a sticky note. Powerful as Vim.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/KASAHARA-Kyohei/LazyFusen/releases"><img alt="GitHub Releases" src="https://img.shields.io/badge/download-Releases-a6e3a1"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f9e2af"></a>
   <a href="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml"><img alt="Build and test" src="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml/badge.svg?branch=main"></a>
   <img alt="Windows 10/11 and macOS" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS-89b4fa">
@@ -17,7 +18,7 @@ LazyFusen is an offline text editor for Windows 10/11 and macOS. Start typing in
 
 ![Open the Space key guide, switch between JSONL and Markdown in the file tree, and edit a note](assets/demo.gif)
 
-The interface is in Japanese. The menu names below match the labels in the app. CodeMirror provides Vim editing, so you can use it without installing Neovim.
+LazyFusen starts in Japanese on Japanese systems and English elsewhere. To switch languages, open the third menu (View) and select its first item. The app remembers your choice. CodeMirror provides Vim editing, so you can use it without installing Neovim.
 
 ## Install
 
@@ -31,23 +32,33 @@ Stable builds will appear on [GitHub Releases](https://github.com/KASAHARA-Kyohe
 | Windows x64, portable | `LazyFusen-windows-x64-portable.zip` | Install [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution), extract the ZIP, and run `lazyfusen.exe`. |
 | macOS 13.3 or later | Apple Silicon (`arm64`) or Intel (`x64`) DMG | Open the disk image and drag LazyFusen into Applications. |
 
-The Windows installer is unsigned. It registers handlers for `.txt`, `.log`, `.md`, and `.markdown`. Select LazyFusen in Default Apps or use **LazyFusenで開く** in File Explorer. On Windows 11, look under **Show more options**.
+The Windows installer is unsigned. It registers handlers for `.txt`, `.log`, `.md`, and `.markdown`. Select LazyFusen in Default Apps or use the LazyFusen context menu item in File Explorer. On Windows 11, look under **Show more options**.
 
-The macOS builds use [ad hoc signing](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing) without Apple notarization. macOS may ask you to approve the first launch in Privacy & Security.
+### First launch on macOS
+
+These builds use ad hoc signing without Apple notarization.
+
+1. Open the DMG for your Mac, drag **LazyFusen** into **Applications**, then launch it from Applications.
+2. If macOS cannot verify the developer, dismiss the alert. Continue only if you trust the source and have verified the download. For a release, compare the output of `shasum -a 256 <file.dmg>` (replace `<file.dmg>` with the actual path) with the matching entry in `SHA256SUMS.txt`.
+3. Open **System Settings → Privacy & Security**. Find LazyFusen under Security, click **Open Anyway**, authenticate if prompted, and confirm **Open**. Try launching the app again if the option has expired.
+
+If macOS reports malware or a damaged file, stop and check the download. [Apple’s guide to opening Mac apps](https://support.apple.com/en-us/102445)
+
+### Open from the command line
 
 To open a folder and a file together, pass both paths on the command line.
 
 ```powershell
-& .\lazyfusen.exe "C:\My Notes" "C:\My Notes\メモ.txt"
+& .\lazyfusen.exe "C:\My Notes" "C:\My Notes\notes.txt"
 ```
 
 ```sh
-open -a LazyFusen --args "$PWD" "$PWD/メモ.txt"
+open -a LazyFusen --args "$PWD" "$PWD/notes.txt"
 ```
 
 ## Start editing
 
-Type directly into a new note. Press `Esc` to enter Normal mode, then `Space` to see available commands. Type a sequence at your own pace or press `Esc` to cancel. Toggle Vim editing with **表示 → Vim操作** and customize shortcuts and Ex aliases under **表示 → キーバインド設定**.
+Type directly into a new note. Press `Esc` to enter Normal mode, then `Space` to see available commands. Type a sequence at your own pace or press `Esc` to cancel. Toggle Vim editing with **View → Vim Mode** and customize shortcuts and Ex aliases under **View → Keyboard Shortcuts**.
 
 | Keys | Action |
 | --- | --- |
@@ -89,13 +100,13 @@ New items go into the selected folder or the selected file's parent. Press `Ente
 
 ### Keep a note within reach
 
-Show or hide the running app with **Ctrl+Alt+Shift+M** on Windows or **⌘⌥⇧M** on macOS. To change the shortcut, open **表示 → キーバインド設定 → 表示・非表示（グローバル）**. Clear the field to disable it.
+Show or hide the running app with **Ctrl+Alt+Shift+M** on Windows or **⌘⌥⇧M** on macOS. To change the shortcut, open **View → Keyboard Shortcuts → Show or hide (global)**. Clear the field to disable it.
 
 Use the pin button to keep a note above other apps. On macOS, pinned notes can share a full-screen Space and disappear from the Dock and app switcher while pinned. Windows controls stacking over exclusive full-screen apps and other pinned windows.
 
-- Adjust opacity from 50% to 100% under **表示 → ウィンドウの不透明度**. This affects the entire window on macOS and the content area on Windows.
+- Adjust opacity from 50% to 100% under **View → Window Opacity**. This affects the entire window on macOS and the content area on Windows.
 - Below 640 px wide, the explorer hides until you widen the window. The minimum content size is 320 × 240 logical pixels.
-- Set cursor motion under **表示 → カーソルの動き** (0–160 ms, default 80). Set wheel and `Ctrl+D` / `Ctrl+U` scrolling under **表示 → スクロールの動き** (0–320 ms, default 160). Set either to zero to disable it. Both respect reduced motion.
+- Set cursor motion under **View → Cursor Motion** (0–160 ms, default 80). Set wheel and `Ctrl+D` / `Ctrl+U` scrolling under **View → Scrolling** (0–320 ms, default 160). Set either to zero to disable it. Both respect reduced motion.
 
 ## Files and recovery
 
@@ -108,7 +119,7 @@ Recovery snapshots include unsaved text, tabs, splits, cursor positions, recent 
 - Windows — `%LOCALAPPDATA%\com.lazyfusen.editor\`
 - macOS — `~/Library/Application Support/com.lazyfusen.editor/`
 
-Set `LAZYFUSEN_DATA_DIR` to an absolute path to isolate test sessions. Autosave to existing files is opt-in (**既存ファイルを自動保存**). It runs after about 1.2 seconds of inactivity. Untitled notes and files with conflicting changes stay in recovery storage.
+Set `LAZYFUSEN_DATA_DIR` to an absolute path to isolate test sessions. Autosave to existing files is opt-in (**Autosave Existing Files**). It runs after about 1.2 seconds of inactivity. Untitled notes and files with conflicting changes stay in recovery storage.
 
 ## Build from source
 
@@ -143,7 +154,7 @@ The [build workflow](.github/workflows/build.yml) uploads artifacts for all thre
 
 Test Windows 10 and 11 x64 separately. Check offline installation, portable startup, file associations, context menus, Japanese IME composition, clipboard exchange with Notepad, CP932 saves, external changes, drag and drop, and trash. Try resizing, pinning, opacity, and the global shortcut while another app has focus. Force-quit after editing, then verify that the session returns and the original file still has its saved contents. [Detailed Windows checklist in Japanese](README.ja.md#windows-実機の確認手順)
 
-**表示 → パフォーマンス** shows startup time, resident memory for the main process, and the last file's read and decode time. To compare with Windows Notepad, use the same PC and window size. Record five cold starts per app with a reboot between runs and compare median time to first input. After ten seconds idle, measure the entire process group in Task Manager, including WebView2. Repeat file opening with the same 1 MiB and 10 MiB UTF-8 files and time until text appears. On macOS, launch `Contents/MacOS/lazyfusen` with `LAZYFUSEN_BENCH=1` for terminal timing.
+**View → Performance** shows startup time, resident memory for the main process, and the last file's read and decode time. To compare with Windows Notepad, use the same PC and window size. Record five cold starts per app with a reboot between runs and compare median time to first input. After ten seconds idle, measure the entire process group in Task Manager, including WebView2. Repeat file opening with the same 1 MiB and 10 MiB UTF-8 files and time until text appears. On macOS, launch `Contents/MacOS/lazyfusen` with `LAZYFUSEN_BENCH=1` for terminal timing.
 
 ## Limits
 

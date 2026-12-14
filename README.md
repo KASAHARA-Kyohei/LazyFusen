@@ -21,7 +21,9 @@ The interface is in Japanese. The menu names below match the labels in the app. 
 
 ## Install
 
-Find published builds on [GitHub Releases](https://github.com/KASAHARA-Kyohei/LazyFusen/releases). For a development build, sign in to GitHub, open a successful [Build and test run](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml), and download the artifact for your platform.
+For a development build, sign in to GitHub and open the latest successful [Build and test run on main](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess). Under **Artifacts**, download `LazyFusen-windows-x64`, `LazyFusen-macos-arm64`, or `LazyFusen-macos-x64`. Extract the downloaded ZIP first. The Windows archive contains both the installer and a separate portable ZIP.
+
+Stable builds will appear on [GitHub Releases](https://github.com/KASAHARA-Kyohei/LazyFusen/releases) once published.
 
 | Platform | Package | Instructions |
 | --- | --- | --- |
@@ -147,7 +149,7 @@ Test Windows 10 and 11 x64 separately. Check offline installation, portable star
 
 - Vim support comes from CodeMirror. LazyVim plugins, Lua configuration, Neovim terminals, and shell commands are unsupported. Two panes showing the same tab share edits, undo history, and cursor position. Undo history lasts for the current session.
 - Syntax parsing and wrapping turn off at 2 MiB. The file limit is 32 MiB and the recovery limit is 128 MiB.
-- Folder searches respect Git ignore rules and skip directories such as `.git`, `node_modules`, `dist`, and `target`. Searches stop at 300 results or 200,000 entries. Content search scans up to 512 MiB and skips files over 2 MiB.
+- Folder searches follow repository `.gitignore` rules and skip `.git`, `node_modules`, `dist`, `target`, `.next`, and `.venv`. They scan up to 200,000 entries. File search ranks matching paths and returns the top 300. Content search returns the first 300 matching lines, skips files over 2 MiB, and stops opening files after scanning 512 MiB.
 - The explorer skips symlinks and special files. It reports an error if moving an item to the trash fails.
 
 ## Contributing

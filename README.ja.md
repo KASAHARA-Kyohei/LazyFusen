@@ -13,13 +13,15 @@
 
 [English](README.md) · 日本語
 
-Windows 10 / 11 と macOS 向けのテキストエディタです。起動時は空の付箋に入力できます。Esc で NORMAL モードに切り替わり、Space を押すと次のキーの候補が出ます。表示メニューで Vim 操作をオフにできます。アプリの利用はオフラインで完結し、テレメトリーはありません。
+Windows 10 / 11 と macOS 向けのテキストエディタです。初回は空の付箋にすぐ入力でき、次回からは前回のタブを復元します。Esc で NORMAL モードに切り替わり、Space を押すと次のキーの候補が出ます。表示メニューで Vim 操作をオフにできます。アプリの利用はオフラインで完結し、テレメトリーはありません。
 
 ![Space でキーガイドを開き、ツリーで JSONL と Markdown を切り替えてメモを追記する様子](assets/demo.gif)
 
 ## インストール
 
-公開版は [GitHub Releases](https://github.com/KASAHARA-Kyohei/LazyFusen/releases) から、開発版は [GitHub Actions](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml) の成功した実行の Artifacts から取得できます。開発版のダウンロードには GitHub へのログインが必要です。
+開発版は GitHub にログインし、[main で成功した最新のビルド](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess) を開いて取得します。**Artifacts** から Windows は `LazyFusen-windows-x64`、Apple Silicon Mac は `LazyFusen-macos-arm64`、Intel Mac は `LazyFusen-macos-x64` を選び、ダウンロードした ZIP を展開してください。Windows 版にはインストーラーとポータブル版の ZIP が入っています。
+
+正式版は公開後に [GitHub Releases](https://github.com/KASAHARA-Kyohei/LazyFusen/releases) から取得できます。
 
 - **Windows x64** は NSIS の `*-setup.exe` を実行してください。必要に応じて付属の WebView2 Evergreen ランタイムをオフラインで導入します。ポータブル版は ZIP を展開して `lazyfusen.exe` を起動します。ポータブル版の利用には WebView2 の事前導入が必要です。セッションはどちらもユーザーのアプリデータ領域に保存します。 [WebView2 の配布とインストール](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
 - **macOS 13.3 以降** は Apple Silicon または Intel 用 DMG から `LazyFusen.app` を「アプリケーション」へコピーします。標準ビルドはアドホック署名で、Apple の公証は付いていません。ダウンロードしたアプリを初めて起動するときは、「プライバシーとセキュリティ」で起動の許可を求められることがあります。 [Tauri の macOS 署名ガイド](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)
@@ -164,7 +166,7 @@ macOS で起動時間を端末にも出すには、配布版の `Contents/MacOS/
 
 - Vim 操作は CodeMirror の拡張に依存します。LazyVim プラグイン、Lua 設定、Neovim の端末、任意の Ex シェル実行には対応していません。分割は 2 ペインまでで、同じタブを表示した両ペインは文書・Undo・カーソルを共有します。再起動後に復元するのはタブと文書の状態までで、Undo 履歴の復元は行いません。
 - 2 MiB 以上の文書を開く場合は、構文解析・折り返しを抑えます。編集できるファイルは最大 32 MiB、復元用バックアップは最大 128 MiB です。
-- フォルダ検索は `.git`、`node_modules`、`dist`、`target` などと Git の無視設定を除外します。300 件の結果、20 万項目、全文検索 512 MiB の探索上限を設けています。全文検索では 2 MiB を超えるファイルをスキップします。
+- フォルダ検索はリポジトリの `.gitignore` を適用し、`.git`、`node_modules`、`dist`、`target`、`.next`、`.venv` を除外します。探索は最大 20 万項目です。ファイル名検索は一致度の高い順に最大 300 件、全文検索は一致した先頭 300 行を表示します。全文検索では 2 MiB を超えるファイルを飛ばし、読み込み量が 512 MiB に達すると次のファイルから探索を打ち切ります。
 - エクスプローラーではシンボリックリンクや特殊ファイルを表示対象から外します。ごみ箱に移動できない場合はエラーを表示します。
 - Windows 実機と GitHub Actions 上での実行結果は [PROGRESS.md](PROGRESS.md) に記録します。
 

@@ -42,8 +42,8 @@ Neo-tree 風エクスプローラーでは、作成・名前変更の Enter 確�
 
 ## 検証が残っている項目
 
-- Windows 10 / 11 の実機で NSIS、WebView2、ポータブル ZIP、ファイル関連付け、右クリックメニュー、ごみ箱、ドロップ、Microsoft IME を確認する。[Windows 実機の確認手順](README.md#windows-実機の確認手順)
+- Windows 10 / 11 の実機で NSIS、WebView2、ポータブル ZIP、ファイル関連付け、右クリックメニュー、ごみ箱、ドロップ、Microsoft IME を確認する。[Windows 実機の確認手順](README.ja.md#windows-実機の確認手順)
 - macOS では入力処理のブラウザ検証を実施済み。実物の日本語 IME による候補変換は未確認。
-- Windows 標準メモ帳との実測比較は未実施。[性能の計測](README.md#性能の計測)
+- Windows 標準メモ帳との実測比較は未実施。[性能の計測](README.ja.md#性能の計測)
 
-CodeMirror の Vim 互換性や検索・ファイルサイズの上限は [README の既知の制約](README.md#既知の制約) に記載しています。
+CodeMirror の Vim 互換性や検索・ファイルサイズの上限は [README の既知の制約](README.ja.md#既知の制約) に記載しています。

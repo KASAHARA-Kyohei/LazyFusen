@@ -1,101 +1,116 @@
 # LazyFusen
 
+English · [日本語](README.ja.md)
+
 **Light as a sticky note. Powerful as Vim.**
 
-Windows 10 / 11 と macOS 向けのテキストエディタです。起動時は空の付箋に入力できます。Esc で NORMAL モードに切り替わり、Space を押すと次のキーの候補が出ます。表示メニューで Vim 操作をオフにできます。アプリの利用はオフラインで完結し、テレメトリーはありません。
+LazyFusen is an offline text editor for Windows 10/11 and macOS. Start typing in a blank note, pin it above another app, or open a folder and search across files. LazyFusen saves recovery copies locally and collects no telemetry.
 
-## インストール
+The interface is in Japanese. The menu names below match the labels in the app. CodeMirror provides Vim editing, so you can use it without installing Neovim.
 
-- **Windows x64** は NSIS の `*-setup.exe` を実行してください。必要に応じて付属の WebView2 Evergreen ランタイムをオフラインで導入します。ポータブル版は ZIP を展開して `lazyfusen.exe` を起動します。ポータブル版の利用には WebView2 の事前導入が必要です。セッションはどちらもユーザーのアプリデータ領域に保存します。 [WebView2 の配布とインストール](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
-- **macOS 13.3 以降** は Apple Silicon または Intel 用 DMG から `LazyFusen.app` を「アプリケーション」へコピーします。標準ビルドはアドホック署名で、Apple の公証は付いていません。ダウンロードしたアプリを初めて起動するときは、「プライバシーとセキュリティ」で起動の許可を求められることがあります。 [Tauri の macOS 署名ガイド](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)
+## Install
 
-日本語を含むパスやスペースを含むパスは、コマンドラインでは引用符で囲みます。
+Find published builds on [GitHub Releases](https://github.com/KASAHARA-Kyohei/LazyFusen/releases). For a development build, sign in to GitHub, open a successful [Build and test run](https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml), and download the artifact for your platform.
+
+| Platform | Package | Instructions |
+| --- | --- | --- |
+| Windows x64 | `*-setup.exe` | Run the NSIS installer. It includes the offline WebView2 installer. |
+| Windows x64, portable | `LazyFusen-windows-x64-portable.zip` | Install [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution), extract the ZIP, and run `lazyfusen.exe`. |
+| macOS 13.3 or later | Apple Silicon (`arm64`) or Intel (`x64`) DMG | Open the disk image and drag LazyFusen into Applications. |
+
+The Windows installer is unsigned. It registers handlers for `.txt`, `.log`, `.md`, and `.markdown`. Select LazyFusen in Default Apps or use **LazyFusenで開く** in File Explorer. On Windows 11, look under **Show more options**.
+
+The macOS builds use [ad hoc signing](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing) without Apple notarization. macOS may ask you to approve the first launch in Privacy & Security.
+
+To open a folder and a file together, pass both paths on the command line.
 
 ```powershell
-& .\lazyfusen.exe "C:\作業 フォルダ" "C:\作業 フォルダ\メモ.txt"
+& .\lazyfusen.exe "C:\My Notes" "C:\My Notes\メモ.txt"
 ```
 
 ```sh
 open -a LazyFusen --args "$PWD" "$PWD/メモ.txt"
 ```
 
-NSIS 版は `.txt`、`.log`、`.md`、`.markdown` を関連付けの対象として登録します。使用する既定のアプリは Windows の「既定のアプリ」で選べます。エクスプローラーでファイル・フォルダを右クリックすると「LazyFusenで開く」が使えます。Windows 11 では「その他のオプションを確認」に表示される場合があります。
+## Start editing
 
-## 操作
+Type directly into a new note. Press `Esc` to enter Normal mode, then `Space` to see available commands. Type a sequence at your own pace or press `Esc` to cancel. Toggle Vim editing with **表示 → Vim操作** and customize shortcuts and Ex aliases under **表示 → キーバインド設定**.
 
-| キー | 操作 |
+| Keys | Action |
 | --- | --- |
-| `Esc` / `i` | NORMAL / INSERT に切り替え |
-| `v` / `Shift+V` / `Shift+R` / `:` | VISUAL / VISUAL LINE / REPLACE / COMMAND |
-| `Space e` | エクスプローラー |
-| `Space f f` / `Space f r` | ファイル名検索 / 最近開いたファイル |
-| `Space s g` | フォルダ内の文字列検索 |
-| `Space b d` | 現在のタブを閉じる |
-| `Space w s` / `Space w v` | 上下 / 左右に分割 |
-| `Shift+H` / `Shift+L` | 前 / 次のタブ |
-| `Ctrl+H` / `Ctrl+L` / `Ctrl+J` / `Ctrl+K` | 左 / 右 / 下 / 上のペインへ |
-| `:w` / `:q` / `:wq` / `:q!` | 保存 / 閉じる / 保存して閉じる / 編集を破棄して閉じる |
-| `Ctrl+S` / `Ctrl+Shift+P` | 保存 / コマンドパレット。macOS は Command も使用可 |
+| `Esc` / `i` | Normal / Insert mode |
+| `v` / `V` / `R` / `:` | Visual / Visual Line / Replace / Command mode |
+| `Space e` | Toggle the file explorer |
+| `Space f f` / `Space f r` | Find files / recent files |
+| `Space s g` | Search file contents in the current folder |
+| `Space b d` | Close the current tab |
+| `Space w s` / `Space w v` | Split top and bottom / side by side |
+| `H` / `L` | Previous / next tab |
+| `Ctrl+H` / `Ctrl+L` / `Ctrl+J` / `Ctrl+K` | Move left / right / down / up between panes |
+| `:w` / `:q` / `:wq` / `:q!` | Save / close / save and close / discard and close |
+| `Ctrl+S` / `Ctrl+F` / `Ctrl+Shift+P` | Save / find and replace / command palette. On macOS, Command also works here. |
 
-WhichKey の表示を待たずに続けて入力できます。Esc でキャンセルします。「表示 → キーバインド設定」で連続入力と同時押しを変更し、標準の Ex コマンドに別名を追加できます。タブはドラッグ、またはタブにフォーカスして Alt+← / Alt+→ で並べ替えられます。文書内の検索・置換は Ctrl+F（macOS は Command+F も可）です。
+Drag tabs to reorder them or focus a tab and press `Alt+←` or `Alt+→`.
 
-`Space e` でエクスプローラーを開くと、フォーカスも移ります。表示中は、左端のエディタペインから `Ctrl+H` でエクスプローラーへ移動し、`Ctrl+L` でエディタに戻れます。`q` はエクスプローラーを閉じてエディタに戻る操作です。
+Use `yy`, `yw`, or Visual mode followed by `y` to copy to the system clipboard. Paste with `p` or `P`. After `dd` or `x`, paste uses the deleted text until you switch apps or copy again. You can also specify a named register.
 
-ウィンドウの表示領域が幅 640 px 未満になると、エクスプローラーが自動で隠れ、編集欄が横幅いっぱいに広がります。幅を戻すと、縮小前に開いていたツリーが展開状態を保ったまま再表示されます。ウィンドウは表示領域を 320 × 240 論理 px まで縮められます。
+Choose the language, encoding, and line endings in the status bar. Language modes include plain text, Markdown, JavaScript, TypeScript, Python, Rust, JSON, JSON Lines (`.jsonl` and `.ndjson`), HTML, CSS, YAML, and SQL.
 
-エクスプローラー上で `?` を押すと操作一覧が表示されます。新規作成と名前変更は入力欄が開き、Enter で確定、Esc でキャンセルできます。選択しているフォルダ、または選択ファイルの親フォルダに作成します。
+### File explorer
 
-| キー | エクスプローラーの操作 |
+Press `Space e` to open and focus the tree. Move from the leftmost editor to the tree with `Ctrl+H` and back with `Ctrl+L`. Press `?` in the tree for help.
+
+| Keys | Action |
 | --- | --- |
-| `j` / `k`、`h` / `l`、Enter | 上下移動、折りたたみ・親へ移動、展開・ファイルを開く |
-| `a` / `A` | ファイル / フォルダ作成。`a` で `資料/` と入力するとフォルダになり、`資料/メモ.md` で途中のフォルダも作成できます。 |
-| `r` / `b` | 名前変更 / 拡張子の前を選んで名前変更 |
-| `y` / `x` / `p`、`Y` | コピー・切り取り・貼り付け、絶対パスのコピー |
-| `c` / `m` | ルートからの相対パスを入力してコピー・移動。宛先の親フォルダは先に作成してください。 |
-| `d` | 確認後にごみ箱へ移動 |
-| `/`、`s` / `S` | フォルダ内のファイル検索、選択ファイルを左右 / 上下に分割して開く |
-| `z`、`R`、`H`、`q` | すべて折りたたむ、再読み込み、隠しファイルの切り替え、ツリーを閉じる |
+| `j` / `k` | Move down / up |
+| `h` / `l` / `Enter` | Collapse or go to parent / expand / open |
+| `a` / `A` | Create a file / folder. With `a`, enter `notes/` for a folder or `notes/today.md` to create missing parents too. |
+| `r` / `b` | Rename / select just the base name for renaming |
+| `y` / `x` / `p` / `Y` | Copy / cut / paste / copy absolute path |
+| `c` / `m` | Copy / move to a path relative to the root. Create the destination parent first. |
+| `d` | Confirm and move to trash |
+| `/` / `s` / `S` | Find files / open beside / open above or below |
+| `z` / `R` / `H` / `q` | Collapse all / refresh / toggle hidden files / close the tree |
 
-同名の項目がある場合は元の内容を保持します。主な操作は右クリックメニューからも利用できます。フォルダが未選択か削除済みの場合は、`a` / `A` でフォルダを選び直して作成を続けられます。作成を確定する前に入力した名前も保持します。
+New items go into the selected folder or the selected file's parent. Press `Enter` to confirm or `Esc` to cancel. If the root is missing, select a folder to continue. The explorer preserves existing items on name conflicts. Right-click an item for common actions.
 
-カーソルは近くの位置へ滑らかに移動します。「表示 → カーソルの動き」で 0〜160 ms を設定できます。既定は 80 ms で、0 にするとオフになります。長距離のジャンプ、マウスでの位置指定、IME 変換中、OS で動きの軽減を有効にした場合は即時に移動します。
+### Keep a note within reach
 
-Vim の `yy`、`yw`、範囲選択後の `y` は OS のクリップボードにもコピーします。`p` / `P` は外部アプリでコピーしたテキストも貼り付けられます。`dd` や `x` で削除した内容は内部に保持し、別のアプリに切り替えるか新しくコピーするまではそちらを優先します。名前付きレジスタは引き続き個別に指定できます。
+Show or hide the running app with **Ctrl+Alt+Shift+M** on Windows or **⌘⌥⇧M** on macOS. To change the shortcut, open **表示 → キーバインド設定 → 表示・非表示（グローバル）**. Clear the field to disable it.
 
-「表示 → スクロールの動き」で、ホイールの縦スクロールと Vim の `Ctrl+D` / `Ctrl+U` の移動時間を 0〜320 ms に設定できます。既定は 160 ms です。0、または OS で動きの軽減を有効にすると通常のスクロールになります。トラックパッドなどの細かな入力は OS の挙動を維持します。カーソルの設定とは独立して保存されます。
+Use the pin button to keep a note above other apps. On macOS, pinned notes can share a full-screen Space and disappear from the Dock and app switcher while pinned. Windows controls stacking over exclusive full-screen apps and other pinned windows.
 
-エディタは Plain Text、Markdown、JavaScript、TypeScript、Python、Rust、JSON、JSONL（`.jsonl` / `.ndjson`）、HTML、CSS、YAML、SQL に対応します。文書の種類・文字コード・改行コードはステータスバーから変更できます。
+- Adjust opacity from 50% to 100% under **表示 → ウィンドウの不透明度**. This affects the entire window on macOS and the content area on Windows.
+- Below 640 px wide, the explorer hides until you widen the window. The minimum content size is 320 × 240 logical pixels.
+- Set cursor motion under **表示 → カーソルの動き** (0–160 ms, default 80). Set wheel and `Ctrl+D` / `Ctrl+U` scrolling under **表示 → スクロールの動き** (0–320 ms, default 160). Set either to zero to disable it. Both respect reduced motion.
 
-### ウィンドウの前面固定
+## Files and recovery
 
-ツールバーのピン、または「表示 → 常に手前に表示」で切り替えます。初期設定はオフで、切り替えた設定は再起動後も復元されます。固定中も、背後のアプリで作業できます。
+LazyFusen detects UTF-8 with or without a BOM and falls back to CP932 (Shift-JIS compatible). Saving preserves the detected format. Mixed line endings follow the majority, with LF winning ties. Saving stops if CP932 cannot represent a character.
 
-- macOSでは、他のアプリのフルスクリーンと同じSpaceに表示できます。固定中はLazyFusenがDockや `⌘Tab` の一覧から外れます。ピンを解除すると元に戻ります。
-- Windowsでは、通常の最大化やボーダーレス全画面の手前に表示します。排他フルスクリーンや、同じく前面固定されたウィンドウに対する表示順はOSに依存します。
+External changes reload clean tabs. If you have local edits, LazyFusen asks before overwriting the file. Normal saves write to a temporary file in the same directory before replacing the original.
 
-「表示 → ウィンドウの不透明度」で **50〜100%** の範囲を調整できます。変更はその場で反映され、再起動後も復元されます。「100%に戻す」で半透明を解除できます。macOS ではウィンドウ全体が半透明になり、Windows では標準のタイトルバーを残して編集画面が半透明になります。
+Recovery snapshots include unsaved text, tabs, splits, cursor positions, recent files, the folder, and window geometry. LazyFusen backs up changes about every 700 ms and on exit. A crash can lose the most recent edits. Both installed and portable builds use local app data.
 
-### 他のアプリからメモを呼び出す
+- Windows — `%LOCALAPPDATA%\com.lazyfusen.editor\`
+- macOS — `~/Library/Application Support/com.lazyfusen.editor/`
 
-macOS は `⌘⌥⇧M`、Windows は `Ctrl+Alt+Shift+M` で LazyFusen を呼び出せます。作業中の LazyFusen、または前面固定中のウィンドウに対して同じキーを押すと非表示になります。メモ、タブ、編集中の文書は開いたままです。
+Set `LAZYFUSEN_DATA_DIR` to an absolute path to isolate test sessions. Autosave to existing files is opt-in (**既存ファイルを自動保存**). It runs after about 1.2 seconds of inactivity. Untitled notes and files with conflicting changes stay in recovery storage.
 
-「表示 → キーバインド設定」の「表示・非表示（グローバル）」で変更できます。「キーを記録」を押して同時押しを入力するか、`Ctrl+Alt+M` のように直接入力してください。空欄で無効になります。OS に登録を拒否された場合は、変更前の設定が維持されます。macOS は複数のアプリに同じキーの登録を許す場合があるため、別のアプリの操作と重なる場合はキーを変更してください。
+## Build from source
 
-## 保存と復元
-
-- UTF-8、UTF-8 BOM、CP932（Shift-JIS 互換）と LF / CRLF に対応します。BOM の有無を確認し、BOM がなければ UTF-8、CP932 の順に判定します。保存には開いたときの形式を使用します。混在する改行は多数派に統一され、同数なら LF になります。CP932 で表現できない文字があれば保存を中断します。
-- 開いているファイルが外部で変わると、未編集のタブは読み直します。編集中は内容を保持し、上書き時に確認します。通常の保存は同じフォルダの一時ファイルから置き換え、書き込み失敗時に元の本文を残します。
-- タブ順、分割、カーソル、最近のファイル、フォルダ、ウィンドウの位置とサイズを記録し、未保存の内容は約 700 ms ごとに復元用データへ書き出します。終了時にも書き出します。強制終了では、直前の未書き出し分が失われることがあります。
-- 「既存ファイルを自動保存」は初期設定でオフです。有効にすると編集が約 1.2 秒止まったときに既存ファイルを保存します。未命名のメモと外部変更が競合しているファイルは復元用バックアップに残ります。
-- バックアップの保存先は macOS が `~/Library/Application Support/com.lazyfusen.editor/`、Windows が `%LOCALAPPDATA%\com.lazyfusen.editor\` です。内容を別の領域で検証する場合は `LAZYFUSEN_DATA_DIR` に絶対パスを指定できます。
-
-## 開発と配布
-
-Node.js 22.12 以降、pnpm 12、rustup を用意してください。macOS は Xcode Command Line Tools、Windows は Visual Studio の C++ Build Tools と WebView2 を用意してください。Rust は `rust-toolchain.toml` で固定しています。
+Install Node.js 22.12 or later, pnpm 12, and rustup. The repository pins Rust in [rust-toolchain.toml](rust-toolchain.toml). Use Xcode Command Line Tools on macOS or Visual Studio C++ Build Tools and WebView2 on Windows.
 
 ```sh
+git clone https://github.com/KASAHARA-Kyohei/LazyFusen.git
+cd LazyFusen
 pnpm install --frozen-lockfile
 pnpm tauri dev
+```
+
+Run the checks from the repository root.
+
+```sh
 pnpm build
 pnpm test
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
@@ -103,52 +118,33 @@ cargo check --manifest-path src-tauri/Cargo.toml --locked
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
 
-- macOS の配布ビルドは `CI=true pnpm tauri build --bundles app,dmg --ci -- --locked` です。
-- Windows x64 の配布ビルドは `pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci -- --locked` です。
-- ロゴ原本は `assets/logo.svg` です。`pnpm tauri icon assets/logo.svg` でアイコンを再生成できます。デスクトップで使用する `icon.icns`、`icon.ico`、`icon.png` をコミットしています。
+### Packaging
 
-### GitHub Releases への配布
+- macOS — `CI=true pnpm tauri build --bundles app,dmg --ci -- --locked`
+- Windows x64 — `pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci -- --locked`
+- Icons — `pnpm tauri icon assets/logo.svg` regenerates the desktop icons from the [original logo](assets/logo.svg).
 
-1. `main` を push し、Actions の「Build and test」で Windows x64、macOS Apple Silicon、macOS Intel のビルド結果を確認します。検証用のファイルは実行結果の Artifacts から取得できます。
-2. 配布するコミットにバージョンタグを付けて push します。初回は `v0.1.0` です。バージョンを変更するときは `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` の値をそろえ、`Cargo.lock` も更新します。
-3. タグのビルドがすべて通過すると、Releases に下書きができます。Windows x64 の NSIS インストーラーとポータブル ZIP、macOS 2 種類の DMG、`SHA256SUMS.txt` を確認して公開します。
+The [build workflow](.github/workflows/build.yml) uploads artifacts for all three platforms on pushes to `main`. For a release, align the versions in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, update `Cargo.lock`, and push a matching `vX.Y.Z` tag. Review both DMGs, the Windows installer, the portable ZIP, and `SHA256SUMS.txt` in the draft before publishing.
 
-初回のビルドと下書き作成には、GitHub Actions が発行する `GITHUB_TOKEN` を使います。Windows のインストーラーはコード署名なしで生成されます。
+### Verification
 
-## Windows 実機の確認手順
+Test Windows 10 and 11 x64 separately. Check offline installation, portable startup, file associations, context menus, Japanese IME composition, clipboard exchange with Notepad, CP932 saves, external changes, drag and drop, and trash. Try resizing, pinning, opacity, and the global shortcut while another app has focus. Force-quit after editing, then verify that the session returns and the original file still has its saved contents. [Detailed Windows checklist in Japanese](README.ja.md#windows-実機の確認手順)
 
-Windows 10 / 11 x64 それぞれで、できればクリーンな VM を使って確認してください。
+**表示 → パフォーマンス** shows startup time, resident memory for the main process, and the last file's read and decode time. To compare with Windows Notepad, use the same PC and window size. Record five cold starts per app with a reboot between runs and compare median time to first input. After ten seconds idle, measure the entire process group in Task Manager, including WebView2. Repeat file opening with the same 1 MiB and 10 MiB UTF-8 files and time until text appears. On macOS, launch `Contents/MacOS/lazyfusen` with `LAZYFUSEN_BENCH=1` for terminal timing.
 
-| 確認項目 | 手順と期待結果 |
-| --- | --- |
-| インストーラー | ネットワークを切って NSIS を実行し、WebView2 がない環境でもインストール後に起動できることを確認する。WebView2 導入済みの状態でポータブル ZIP を展開し、インストーラーを使わずに起動する。 |
-| 関連付けと右クリック | 日本語名の `.txt` と `.md` を「プログラムから開く」で開く。ファイルとフォルダの右クリックメニューを確認する。アプリ起動中に別のファイルを開き、同じウィンドウにタブが追加されることを確認する。アンインストール後は右クリック項目が消えることを確認する。 |
-| Vim とクリップボード | 日本語を選択して `y`、別の行で `yy` を試し、それぞれメモ帳で Ctrl+V する。逆にメモ帳から別の文字列をコピーし、LazyFusen の NORMAL で `p` / `P` を試す。 |
-| 日本語入力 | Microsoft IME で「日本語の付箋」を変換し、候補選択と Enter の確定を試す。変換中に Esc を使い、確定前に NORMAL へ切り替わらないことを確認する。確定後の Esc で NORMAL に戻れることを確認する。 |
-| 保存と競合 | UTF-8 BOM / CP932 の CRLF ファイルを開き、編集して上書きし、元の形式で読み直す。未保存のまま別アプリで元ファイルを変更し、保存時の確認をキャンセルすると元ファイルが外部編集のままであることを確認する。 |
-| ドロップとごみ箱 | 日本語名のファイルとフォルダをエクスプローラーからドロップする。ファイルを削除して確認ダイアログを承認し、ごみ箱へ移ることを確認する。 |
-| 小さいウィンドウ | エクスプローラーを開いてフォルダを展開し、ウィンドウを狭める。ツリーが隠れて編集欄にフォーカスが移り、再び広げるとツリーの展開状態が戻ることを確認する。最小サイズに縮めた状態で編集とメニュー操作を試す。 |
-| 前面固定 | ツールバーのピンをオンにし、同じモニターで別アプリを最大化して入力する。別アプリに入力しながらLazyFusenが手前に残ることを確認する。ブラウザーのF11全画面でも試す。LazyFusenを再起動してピンが復元され、解除すると通常の重なり順に戻ることを確認する。 |
-| 不透明度 | 背後に別アプリのウィンドウを置き、「表示 → ウィンドウの不透明度」で 50% にする。編集画面から背後が見え、文字入力やウィンドウ操作ができることを確認する。前面固定と表示切り替え、再起動後の復元、「100%に戻す」も試す。 |
-| グローバルショートカット | 別のアプリにフォーカスし、`Ctrl+Alt+Shift+M` で LazyFusen を呼び出す。再度押して隠れ、呼び戻すと未保存の編集が残ることを確認する。最小化時の呼び出し、別キーへの変更と再起動後の復元、空欄での無効化も試す。 |
-| 復元 | タブを複数開き、カーソル移動と未保存編集の後で 2 秒待ってからタスク マネージャーで強制終了する。再起動し、編集、タブ、カーソル、フォルダ、ウィンドウを確認する。元ファイルが自動上書きされていないことも確認する。 |
+## Limits
 
-## 性能の計測
+- Vim support comes from CodeMirror. LazyVim plugins, Lua configuration, Neovim terminals, and shell commands are unsupported. Two panes showing the same tab share edits, undo history, and cursor position. Undo history lasts for the current session.
+- Syntax parsing and wrapping turn off at 2 MiB. The file limit is 32 MiB and the recovery limit is 128 MiB.
+- Folder searches respect Git ignore rules and skip directories such as `.git`, `node_modules`, `dist`, and `target`. Searches stop at 300 results or 200,000 entries. Content search scans up to 512 MiB and skips files over 2 MiB.
+- The explorer skips symlinks and special files. It reports an error if moving an item to the trash fails.
 
-「表示 → パフォーマンス」でエディタが操作可能になるまでの時間、アプリ本体の常駐メモリ、最後に開いたファイルの Rust 側読み込み時間を確認できます。読み込み時間にはディスク読み込みとデコードを含みます。WebView の別プロセスはアプリ内のメモリ表示に含まれません。
+## Contributing
 
-Windows 標準メモ帳との比較には、同じ PC、ディスク、文書、表示状態を使います。比較対象のメモ帳は新規ウィンドウが開くように設定し、テスト中は両アプリを同時起動しません。
+For a bug report, include your OS, LazyFusen version, steps to reproduce, expected behavior, and actual result. Use fictional data in examples. [Open an issue](https://github.com/KASAHARA-Kyohei/LazyFusen/issues)
 
-1. コールドスタートを比較する場合は、計測ごとに Windows を再起動し、片方のアプリだけを起動します。60 fps 以上の画面録画で起動操作からエディタに入力可能になるまでを計測し、各アプリ 5 回の中央値を取ります。連続起動の数値はウォームスタートとして別に記録します。
-2. 空の文書を 10 秒表示し、タスク マネージャーの「プロセス」で各アプリグループのメモリを記録します。表示される WebView2 プロセスも同じグループに含めます。
-3. 同じ UTF-8 の 1 MiB と 10 MiB ファイルをそれぞれ開き、確定操作から本文の表示までの時間を録画で比較します。各 5 回の中央値とファイルサイズを記録します。LazyFusen のアプリ内の読み込み時間も併記すると、表示までの時間と区別できます。
+For a pull request, describe the change, the platforms you tested, and the checks you ran. The React and CodeMirror frontend lives in `src/`. Rust code for native windows, file access, search, and recovery lives in `src-tauri/src/`.
 
-macOS で起動時間を端末にも出すには、配布版の `Contents/MacOS/lazyfusen` を `LAZYFUSEN_BENCH=1` 付きで起動します。
+## License
 
-## 既知の制約
-
-- Vim 操作は CodeMirror の拡張に依存します。LazyVim プラグイン、Lua 設定、Neovim の端末、任意の Ex シェル実行には対応していません。分割は 2 ペインまでで、同じタブを表示した両ペインは文書・Undo・カーソルを共有します。再起動後に復元するのはタブと文書の状態までで、Undo 履歴の復元は行いません。
-- 2 MiB 以上の文書を開く場合は、構文解析・折り返しを抑えます。編集できるファイルは最大 32 MiB、復元用バックアップは最大 128 MiB です。
-- フォルダ検索は `.git`、`node_modules`、`dist`、`target` などと Git の無視設定を除外します。300 件の結果、20 万項目、全文検索 512 MiB の探索上限を設けています。全文検索では 2 MiB を超えるファイルをスキップします。
-- エクスプローラーではシンボリックリンクや特殊ファイルを表示対象から外します。ごみ箱に移動できない場合はエラーを表示します。
-- Windows 実機と GitHub Actions 上での実行結果は [PROGRESS.md](PROGRESS.md) に記録します。
+LazyFusen is available under the [MIT License](LICENSE). Third-party components retain their own licenses. The [pnpm lockfile](pnpm-lock.yaml) and [Cargo lockfile](src-tauri/Cargo.lock) identify dependency versions.

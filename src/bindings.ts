@@ -1,19 +1,20 @@
+import { locale, t } from './i18n'
 export const shortcuts = {
-  explorer: { label: 'エクスプローラー', group: '', keys: 'Space e', scope: 'normal' },
-  files: { label: 'ファイル検索', group: 'ファイル', keys: 'Space f f', scope: 'normal' },
-  recent: { label: '最近開いたファイル', group: 'ファイル', keys: 'Space f r', scope: 'normal' },
-  grep: { label: 'フォルダ内の文字列検索', group: '検索', keys: 'Space s g', scope: 'normal' },
-  close: { label: 'タブを閉じる', group: 'バッファ', keys: 'Space b d', scope: 'normal' },
-  horizontal: { label: '上下に分割', group: 'ウィンドウ', keys: 'Space w s', scope: 'normal' },
-  vertical: { label: '左右に分割', group: 'ウィンドウ', keys: 'Space w v', scope: 'normal' },
-  previous: { label: '前のタブ', group: '', keys: 'Shift+H', scope: 'normal' },
-  next: { label: '次のタブ', group: '', keys: 'Shift+L', scope: 'normal' },
-  left: { label: '左のペインへ', group: '', keys: 'Ctrl+H', scope: 'normal' },
-  right: { label: '右のペインへ', group: '', keys: 'Ctrl+L', scope: 'normal' },
-  down: { label: '下のペインへ', group: '', keys: 'Ctrl+J', scope: 'normal' },
-  up: { label: '上のペインへ', group: '', keys: 'Ctrl+K', scope: 'normal' },
-  save: { label: '保存', group: '', keys: 'Ctrl+S', scope: 'global' },
-  palette: { label: 'コマンドパレット', group: '', keys: 'Ctrl+Shift+P', scope: 'global' },
+  explorer: { get label() { return t('エクスプローラー') }, group: '', keys: 'Space e', scope: 'normal' },
+  files: { get label() { return t('ファイル検索') }, get group() { return t('ファイル') }, keys: 'Space f f', scope: 'normal' },
+  recent: { get label() { return t('最近開いたファイル') }, get group() { return t('ファイル') }, keys: 'Space f r', scope: 'normal' },
+  grep: { get label() { return t('フォルダ内の文字列検索') }, get group() { return t('検索') }, keys: 'Space s g', scope: 'normal' },
+  close: { get label() { return t('タブを閉じる') }, get group() { return t('バッファ') }, keys: 'Space b d', scope: 'normal' },
+  horizontal: { get label() { return t('上下に分割') }, get group() { return t('ウィンドウ') }, keys: 'Space w s', scope: 'normal' },
+  vertical: { get label() { return t('左右に分割') }, get group() { return t('ウィンドウ') }, keys: 'Space w v', scope: 'normal' },
+  previous: { get label() { return t('前のタブ') }, group: '', keys: 'Shift+H', scope: 'normal' },
+  next: { get label() { return t('次のタブ') }, group: '', keys: 'Shift+L', scope: 'normal' },
+  left: { get label() { return t('左のペインへ') }, group: '', keys: 'Ctrl+H', scope: 'normal' },
+  right: { get label() { return t('右のペインへ') }, group: '', keys: 'Ctrl+L', scope: 'normal' },
+  down: { get label() { return t('下のペインへ') }, group: '', keys: 'Ctrl+J', scope: 'normal' },
+  up: { get label() { return t('上のペインへ') }, group: '', keys: 'Ctrl+K', scope: 'normal' },
+  save: { get label() { return t('保存') }, group: '', keys: 'Ctrl+S', scope: 'global' },
+  palette: { get label() { return t('コマンドパレット') }, group: '', keys: 'Ctrl+Shift+P', scope: 'global' },
 } as const
 
 export type Shortcut = keyof typeof shortcuts
@@ -52,19 +53,19 @@ export function validateBindings(input: Bindings) {
     const value = input[id]?.trim()
     if (!value) continue
     const normalized = normalizeBinding(value)
-    if (!normalized) throw new Error(`${descriptor.label}のキーを確認してください`)
+    if (!normalized) throw new Error(locale === 'en' ? `Check the shortcut for ${descriptor.label}.` : `${descriptor.label}のキーを確認してください`)
     if (normalized !== descriptor.keys) result[id] = normalized
   }
   const compiled = compileBindings(result)
   for (const [index, item] of compiled.entries()) {
     const first = item.sequence[0]
     if (globalReserved.has(first) || item.scope === 'global' && (item.sequence.length !== 1 || !/^(?:Ctrl|Alt|Meta)\+/.test(first))) {
-      throw new Error(`${item.label}には別の修飾キー付きショートカットを指定してください`)
+      throw new Error(locale === 'en' ? `Choose another modified shortcut for ${item.label}.` : `${item.label}には別の修飾キー付きショートカットを指定してください`)
     }
     for (const other of compiled.slice(index + 1)) {
       if (item.sequence.every((key, i) => key === other.sequence[i])
         || other.sequence.every((key, i) => key === item.sequence[i])) {
-        throw new Error(`${item.label}と${other.label}のキーが重複しています`)
+        throw new Error(locale === 'en' ? `${item.label} conflicts with ${other.label}.` : `${item.label}と${other.label}のキーが重複しています`)
       }
     }
   }
@@ -107,13 +108,13 @@ export function windowShortcutFromKey(event: KeyboardEvent) {
 export function validateWindowShortcut(value: string, bindings: Bindings, mac: boolean) {
   if (!value.trim()) return null
   const chord = normalizeWindowShortcut(value)
-  if (!chord) throw new Error('表示・非表示には Ctrl、Alt、Cmd / Win のいずれかを含む同時押しを指定してください')
+  if (!chord) throw new Error(t('表示・非表示には Ctrl、Alt、Cmd / Win のいずれかを含む同時押しを指定してください'))
   const macAlias = mac && chord.includes('Meta+') && !chord.includes('Ctrl+')
     ? normalizeWindowShortcut(chord.replace('Meta+', 'Ctrl+')) : null
   const conflict = compileBindings(bindings).find(item => item.sequence[0] === chord
     || item.scope === 'global' && item.sequence[0] === macAlias)
   if (conflict || globalReserved.has(chord)) {
-    throw new Error(`${conflict?.label ?? 'すでに使われているアプリ内ショートカット'}とキーが重複しています`)
+    throw new Error(locale === 'en' ? `${conflict?.label ?? 'An existing shortcut'} conflicts with this key.` : `${conflict?.label ?? t('すでに使われているアプリ内ショートカット')}とキーが重複しています`)
   }
   return chord
 }
@@ -122,10 +123,10 @@ export const matching = (bindings: ShortcutMap, prefix: string[]) =>
   bindings.filter(binding => prefix.every((key, index) => binding.sequence[index] === key))
 
 export const exCommands = {
-  write: { label: '保存の Ex コマンド', command: ':w' },
-  quit: { label: '閉じる Ex コマンド', command: ':q' },
-  writeQuit: { label: '保存して閉じる Ex コマンド', command: ':wq' },
-  forceQuit: { label: '破棄して閉じる Ex コマンド', command: ':q!' },
+  write: { get label() { return t('保存の Ex コマンド') }, command: ':w' },
+  quit: { get label() { return t('閉じる Ex コマンド') }, command: ':q' },
+  writeQuit: { get label() { return t('保存して閉じる Ex コマンド') }, command: ':wq' },
+  forceQuit: { get label() { return t('破棄して閉じる Ex コマンド') }, command: ':q!' },
 } as const
 
 export type ExAliases = Partial<Record<keyof typeof exCommands, string>>
@@ -138,7 +139,7 @@ export function validateExAliases(input: ExAliases) {
     const alias = input[id]?.trim().toLowerCase()
     if (!alias) continue
     if (!/^:[a-z][a-z0-9_]{1,23}$/.test(alias) || reserved.has(alias)) {
-      throw new Error(`${entry.label}には重複しない名前を指定してください（例 :memo）`)
+      throw new Error(locale === 'en' ? `Choose a unique alias for ${entry.label} (e.g. :memo).` : `${entry.label}には重複しない名前を指定してください（例 :memo）`)
     }
     aliases[id] = alias
     reserved.add(alias)

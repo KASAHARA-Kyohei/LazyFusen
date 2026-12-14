@@ -61,7 +61,7 @@ kbd { font: 11px var(--editor-font); color: var(--muted); white-space: nowrap; }
 .menu-bar summary { list-style: none; padding: 5px 9px; border-radius: 4px; font-size: 12px; }
 .menu-bar summary::-webkit-details-marker { display: none; }
 .menu-bar details[open] > summary, .menu-bar summary:hover, .icon-button:hover { background: var(--hover); }
-.menu-list { position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; min-width: 214px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 7px 20px #0003; }
+.menu-list { max-height: calc(100vh - 55px); overflow-y: auto; position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; min-width: 214px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 7px 20px #0003; }
 .menu-list button { width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px; border-radius: 3px; white-space: nowrap; }
 .menu-list button:hover { background: var(--hover); }
 .toolbar-spacer, .status-spacer { flex: 1; }

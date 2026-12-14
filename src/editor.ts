@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { search, searchKeymap } from '@codemirror/search'
@@ -21,6 +22,24 @@ export type Mode = 'NORMAL' | 'INSERT' | 'VISUAL' | 'VISUAL LINE' | 'VISUAL BLOC
 export type Tab = { id: string; name: string; path: string | null; dirty: boolean; external?: boolean; format: Format; language: string }
 type Buffer = { tab: Tab; state: EditorState; saved: Text; savedFormat: Format; revision: string | null; large: boolean; unknownBase: boolean; autoLanguage: boolean }
 type Status = { mode: Mode; line: number; column: number; percent: number }
+
+const translation = new Compartment()
+
+function editorLabels(settings: Settings) {
+  return [
+    placeholder(t('メモを入力…')),
+    EditorView.contentAttributes.of({ 'aria-label': t('テキストエディタ'), spellcheck: 'false' }),
+    EditorState.phrases.of(settings.locale === 'ja' ? {
+      Find: '検索', Replace: '置換', next: '次へ', previous: '前へ', all: 'すべて',
+      'match case': '大文字と小文字を区別', regexp: '正規表現', 'by word': '単語単位',
+      replace: '置換', 'replace all': 'すべて置換', close: '閉じる',
+    } : {}),
+  ]
+}
+
+function untitledName(name: string) {
+  return name.replace(/^(無題|Untitled)(?= [0-9]+$|$)/, t('無題'))
+}
 
 const options = new Compartment()
 const vimMode = new Compartment()
@@ -169,8 +188,8 @@ export class Workspace {
   create(opened?: Opened, snapshot?: SavedTab): string {
     const id = crypto.randomUUID()
     const path = snapshot ? snapshot.path : opened?.path ?? null
-    const name = path ? fileName(path) : snapshot?.name ?? (++this.serial === 1 ? '無題' : `無題 ${this.serial}`)
-    const ordinal = /^無題(?: (\d+))?$/.exec(name)
+    const name = path ? fileName(path) : snapshot ? untitledName(snapshot.name) : (++this.serial === 1 ? t('無題') : `${t('無題')} ${this.serial}`)
+    const ordinal = /^(?:無題|Untitled)(?: (\d+))?$/.exec(name)
     if (ordinal) this.serial = Math.max(this.serial, Number(ordinal[1] ?? 1))
     const knownLanguage = snapshot && !snapshot.autoLanguage ? snapshot.language : detectLanguage(name)
     const restoredEdit = Boolean(snapshot?.dirty)
@@ -194,7 +213,7 @@ export class Workspace {
           view.dispatch(insert())
           return true
         })),
-        placeholder('メモを入力…'), EditorView.contentAttributes.of({ 'aria-label': 'テキストエディタ', spellcheck: 'false' }),
+        translation.of(editorLabels(this.settings)),
       ],
     })
     const revision = restoredEdit ? snapshot?.revision ?? null : opened?.revision ?? snapshot?.revision ?? null
@@ -348,6 +367,13 @@ export class Workspace {
     }
     for (const [id, buffer] of this.buffers) {
       const effects = []
+      if (previous.locale !== settings.locale) {
+        effects.push(translation.reconfigure(editorLabels(settings)))
+        if (!buffer.tab.path) {
+          const name = untitledName(buffer.tab.name)
+          if (name !== buffer.tab.name) this.updateTab(buffer, { name })
+        }
+      }
       if (previous.vim !== settings.vim) effects.push(vimMode.reconfigure(settings.vim ? vim() : []))
       if (previous.wrap !== settings.wrap || previous.numbers !== settings.numbers) {
         effects.push(options.reconfigure(optionExtensions(settings, buffer.large)))

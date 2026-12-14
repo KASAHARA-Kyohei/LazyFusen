@@ -1,3 +1,4 @@
+import { t, setLocale, localizeError } from './i18n'
 import { redo, undo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
@@ -17,7 +18,7 @@ import { choosePaths, classifyPaths, desktop, encodingNames, fileName, isDescend
 import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
 import type { CreationRequest } from './Explorer'
-import { cursorAnimationMaxMs, persistSettings, readSettings, scrollAnimationMaxMs, windowOpacityMin } from './settings'
+import { cursorAnimationMaxMs, persistSettings, type Settings, scrollAnimationMaxMs, windowOpacityMin } from './settings'
 import { BackupQueue } from './session'
 import type { Restore, SavedSession } from './session'
 import { ConfirmDialog, MenuBar, Modal, TabStrip } from './ui'
@@ -34,11 +35,11 @@ type Layout = {
 }
 
 const motionOptions = {
-  cursor: { title: 'カーソルの動き', label: '移動アニメーション', setting: 'cursorAnimationMs', max: cursorAnimationMaxMs },
-  scroll: { title: 'スクロールの動き', label: 'スクロールアニメーション', setting: 'scrollAnimationMs', max: scrollAnimationMaxMs },
+  cursor: { get title() { return t('カーソルの動き') }, get label() { return t('移動アニメーション') }, setting: 'cursorAnimationMs', max: cursorAnimationMaxMs },
+  scroll: { get title() { return t('スクロールの動き') }, get label() { return t('スクロールアニメーション') }, setting: 'scrollAnimationMs', max: scrollAnimationMaxMs },
 } as const
 
-const cancelChoice = { value: 'cancel', label: 'キャンセル' }
+const cancelChoice = { value: 'cancel', get label() { return t('キャンセル') } }
 const mac = /Mac/.test(navigator.platform)
 const windows = /Win/.test(navigator.platform)
 const supportsWindowOpacity = desktop && (mac || windows)
@@ -54,30 +55,30 @@ function subscribeCompactWindow(onChange: () => void) {
 
 function StatusBar({ workspace, tab }: { workspace: Workspace; tab: Tab | undefined }) {
   const status = useSyncExternalStore(workspace.subscribeStatus, workspace.getStatus)
-  return <footer className="status-bar" aria-label="エディタの状態">
+  return <footer className="status-bar" aria-label={t('エディタの状態')}>
     <span className="mode-chip" data-mode={status.mode}>{status.mode}</span>
-    <span className="status-name" title={tab?.path ?? tab?.name}>{tab?.name}{tab?.dirty && ' ●'}{tab?.external && ' · 外部変更'}</span>
+    <span className="status-name" title={tab?.path ?? tab?.name}>{tab?.name}{tab?.dirty && ' ●'}{tab?.external && t(' · 外部変更')}</span>
     <span className="status-spacer" />
     {tab && <>
-      <select className="status-language" aria-label="ファイルの種類" value={tab.language} onChange={event => workspace.changeLanguage(tab.id, event.target.value)}>
+      <select className="status-language" aria-label={t('ファイルの種類')} value={tab.language} onChange={event => workspace.changeLanguage(tab.id, event.target.value)}>
         {languageNames.map(language => <option key={language}>{language}</option>)}
       </select>
-      <select aria-label="文字コード" value={tab.format.encoding}
+      <select aria-label={t('文字コード')} value={tab.format.encoding}
         onChange={event => workspace.changeFormat(tab.id, { ...tab.format, encoding: event.target.value as Encoding })}>
         {Object.entries(encodingNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
-      <select aria-label="改行コード" value={tab.format.ending}
+      <select aria-label={t('改行コード')} value={tab.format.ending}
         onChange={event => workspace.changeFormat(tab.id, { ...tab.format, ending: event.target.value as Ending })}>
         <option value="lf">LF</option><option value="crlf">CRLF</option>
       </select>
     </>}
-    <span className="status-position" title="行、列">{status.line}:{status.column}</span>
+    <span className="status-position" title={t('行、列')}>{status.line}:{status.column}</span>
     <span className="status-percent">{status.percent}%</span>
   </footer>
 }
 
-export function App() {
-  const [settings, setSettings] = useState(readSettings)
+export function App({ initialSettings }: { initialSettings: Settings }) {
+  const [settings, setSettings] = useState(initialSettings)
   const [pinPending, setPinPending] = useState(() => desktop && settings.alwaysOnTop)
   const [notice, setNotice] = useState('')
   const [dialog, setDialog] = useState<DialogSpec | null>(null)
@@ -117,9 +118,9 @@ export function App() {
   const initialTab = useRef(layout.primary)
   const [backup] = useState(() => new BackupQueue(
     () => native('save_session', { session: sessionSnapshot.current() }),
-    error => setNotice(`復元用バックアップを保存できませんでした。 ${nativeError(error).message}`),
+    error => setNotice(`${t('復元用バックアップを保存できませんでした。')} ${nativeError(error).message}`),
   ))
-  const sessionSnapshot = useRef<() => SavedSession>(() => { throw new Error('セッションを初期化しています') })
+  const sessionSnapshot = useRef<() => SavedSession>(() => { throw new Error(t('セッションを初期化しています')) })
   sessionSnapshot.current = () => {
     const ordered = workspace.getTabs()
     const data = {
@@ -315,17 +316,17 @@ export function App() {
   const closeRef = useRef<() => void>(() => {})
   closeRef.current = () => {
     if (closing.current) return
-    if (!restored) { setNotice('前回のセッションを読み込んでいます'); return }
+    if (!restored) { setNotice(t('前回のセッションを読み込んでいます')); return }
     closing.current = true
     void (async () => {
       try {
-        if (sessionFailed.current) throw new Error('前回のバックアップを読み込めませんでした')
+        if (sessionFailed.current) throw new Error(t('前回のバックアップを読み込めませんでした'))
         backup.mark()
         await backup.flush()
       } catch (error) {
         const answer = await ask({
-          title: 'バックアップなしで終了しますか？', message: nativeError(error).message,
-          choices: [cancelChoice, { value: 'quit', label: '終了', danger: true }],
+          title: t('バックアップなしで終了しますか？'), message: nativeError(error).message,
+          choices: [cancelChoice, { value: 'quit', label: t('終了'), danger: true }],
         })
         if (answer.choice !== 'quit') { closing.current = false; return }
       }
@@ -349,14 +350,14 @@ export function App() {
     }))
     const launchListener = subscribe(listen<string[]>('launch-paths', event => void handlePaths.current(event.payload)))
     void subscribe(listen('session-close', () => closeRef.current()))
-    void subscribe(listen<string>('window-shortcut-error', event => setNotice(event.payload)))
+    void subscribe(listen<string>('window-shortcut-error', event => setNotice(localizeError(event.payload))))
     void native('app_ready').catch(notify)
 
     void (async () => {
       try {
         const { session, warning } = await native<Restore>('load_session')
         if (disposed) return
-        if (warning) setNotice(warning)
+        if (warning) setNotice(localizeError(warning))
         if (session) {
           const readForRestore = (path: string | null) => path ? readFile(path).catch(() => undefined) : Promise.resolve(undefined)
           const loaded: (Opened | undefined)[] = []
@@ -384,7 +385,7 @@ export function App() {
         }
       } catch (error) {
         sessionFailed.current = true
-        setNotice(`前回のセッションを復元できませんでした。 ${nativeError(error).message}`)
+        setNotice(`${t('前回のセッションを復元できませんでした。')} ${nativeError(error).message}`)
       } finally {
         if (!disposed) setRestored(true)
       }
@@ -432,7 +433,7 @@ export function App() {
         if (!buffer || buffer.tab.path !== path || buffer.revision !== oldRevision || saving.current.has(item.id)) return
         if (opened.revision === oldRevision) { workspace.markExternal(item.id, false); return }
         if (buffer.tab.dirty) {
-          if (!buffer.tab.external) setNotice(`${item.name} が外部で変わりました。保存時に確認します。`)
+          if (!buffer.tab.external) setNotice(`${item.name} ${t('が外部で変わりました。保存時に確認します。')}`)
           workspace.markExternal(item.id, true)
         } else workspace.reload(item.id, opened)
       }).catch(() => {
@@ -492,7 +493,7 @@ export function App() {
         : buffer.tab.path
       if (!path) return false
       if (workspace.getTabs().some(item => item.id !== id && item.path === path)) {
-        setNotice('保存先は別のタブで開かれています')
+        setNotice(t('保存先は別のタブで開かれています'))
         return false
       }
       const { format } = buffer.tab
@@ -507,13 +508,13 @@ export function App() {
         if (conflict.kind !== 'conflict') throw error
         if (automatic) {
           workspace.markExternal(id, true)
-          setNotice(`${buffer.tab.name} が外部で変わりました。手動で保存してください。`)
+          setNotice(`${buffer.tab.name} ${t('が外部で変わりました。手動で保存してください。')}`)
           return false
         }
         const answer = await ask({
-          title: conflict.revision ? '外部の変更を上書きしますか？' : '削除されたファイルを作り直しますか？',
+          title: conflict.revision ? t('外部の変更を上書きしますか？') : t('削除されたファイルを作り直しますか？'),
           message: path,
-          choices: [cancelChoice, { value: 'overwrite', label: '保存する', danger: true }],
+          choices: [cancelChoice, { value: 'overwrite', label: t('保存する'), danger: true }],
         })
         if (answer.choice !== 'overwrite') return false
         revision = await writeFile(path, text, format, conflict.revision ?? null)
@@ -555,10 +556,10 @@ export function App() {
     if (!buffer || saving.current.has(id)) return
     if (buffer.tab.dirty && !force) {
       const answer = await ask({
-        title: '変更を保存しますか？',
+        title: t('変更を保存しますか？'),
         message: buffer.tab.name,
-        choices: [cancelChoice, { value: 'discard', label: '破棄', danger: true },
-          { value: 'save', label: '保存', primary: true }],
+        choices: [cancelChoice, { value: 'discard', label: t('破棄'), danger: true },
+          { value: 'save', label: t('保存'), primary: true }],
       })
       if (answer.choice === 'cancel' || (answer.choice === 'save' && !(await save(id)))) return
     }
@@ -661,7 +662,7 @@ export function App() {
 
   function toggleExplorer() {
     if (compact) {
-      setNotice('ウィンドウを広げるとエクスプローラーを表示できます。')
+      setNotice(t('ウィンドウを広げるとエクスプローラーを表示できます。'))
       return
     }
     focusExplorerOnMount.current = !explorer
@@ -747,50 +748,56 @@ export function App() {
   }
 
   const menu: MenuGroup[] = [
-    { title: 'ファイル', items: [
-      { label: '新規ファイル', shortcut: `${mod}N`, run: newTab },
-      { label: '開く…', shortcut: `${mod}O`, run: () => void chooseOpen() },
-      { label: 'フォルダを開く…', run: () => void chooseFolder() },
-      { label: '最近開いたファイル', run: () => void showPicker('recent') },
-      { label: '保存', shortcut: keys.bindings.find(item => item.id === 'save')?.sequence.join(' '), run: () => void save() },
-      { label: '名前を付けて保存…', shortcut: `${mod}Shift+S`, run: () => void save(active, true) },
-      { label: 'タブを閉じる', shortcut: 'Ctrl+W', run: () => void close() },
+    { title: t('ファイル'), items: [
+      { label: t('新規ファイル'), shortcut: `${mod}N`, run: newTab },
+      { label: t('開く…'), shortcut: `${mod}O`, run: () => void chooseOpen() },
+      { label: t('フォルダを開く…'), run: () => void chooseFolder() },
+      { label: t('最近開いたファイル'), run: () => void showPicker('recent') },
+      { label: t('保存'), shortcut: keys.bindings.find(item => item.id === 'save')?.sequence.join(' '), run: () => void save() },
+      { label: t('名前を付けて保存…'), shortcut: `${mod}Shift+S`, run: () => void save(active, true) },
+      { label: t('タブを閉じる'), shortcut: 'Ctrl+W', run: () => void close() },
     ] },
-    { title: '編集', items: [
-      { label: '元に戻す', shortcut: `${mod}Z`, run: () => withView(undo) },
-      { label: 'やり直す', shortcut: `${mod}Shift+Z`, run: () => withView(redo) },
-      { label: '切り取り', shortcut: `${mod}X`, run: () => void clipboard('cut') },
-      { label: 'コピー', shortcut: `${mod}C`, run: () => void clipboard('copy') },
-      { label: '貼り付け', shortcut: `${mod}V`, run: () => void clipboard('paste') },
-      { label: '検索・置換', shortcut: `${mod}F`, run: () => withView(openSearchPanel) },
-      { label: 'ファイル検索', run: () => void showPicker('files') },
-      { label: 'フォルダ内の文字列検索', run: () => void showPicker('grep') },
+    { title: t('編集'), items: [
+      { label: t('元に戻す'), shortcut: `${mod}Z`, run: () => withView(undo) },
+      { label: t('やり直す'), shortcut: `${mod}Shift+Z`, run: () => withView(redo) },
+      { label: t('切り取り'), shortcut: `${mod}X`, run: () => void clipboard('cut') },
+      { label: t('コピー'), shortcut: `${mod}C`, run: () => void clipboard('copy') },
+      { label: t('貼り付け'), shortcut: `${mod}V`, run: () => void clipboard('paste') },
+      { label: t('検索・置換'), shortcut: `${mod}F`, run: () => withView(openSearchPanel) },
+      { label: t('ファイル検索'), run: () => void showPicker('files') },
+      { label: t('フォルダ内の文字列検索'), run: () => void showPicker('grep') },
     ] },
-    { title: '表示', items: [
-      { label: 'エクスプローラー', checked: explorerVisible, run: toggleExplorer },
-      ...(desktop ? [{ label: '常に手前に表示', checked: settings.alwaysOnTop, disabled: pinPending, run: toggleWindowPin }] : []),
-      ...(supportsWindowOpacity ? [{ label: 'ウィンドウの不透明度…', run: () => {
+    { title: t('表示'), items: [
+      { label: settings.locale === 'ja' ? 'Language · English' : '言語 · 日本語', run: () => {
+        const locale = settings.locale === 'ja' ? 'en' : 'ja'
+        setLocale(locale)
+        setSettings(current => ({ ...current, locale }))
+        focusEditor()
+      } },
+      { label: t('エクスプローラー'), checked: explorerVisible, run: toggleExplorer },
+      ...(desktop ? [{ label: t('常に手前に表示'), checked: settings.alwaysOnTop, disabled: pinPending, run: toggleWindowPin }] : []),
+      ...(supportsWindowOpacity ? [{ label: t('ウィンドウの不透明度…'), run: () => {
         setOpacityError('')
         setOpacitySettings(true)
       } }] : []),
-      { label: '上下に分割', run: () => split('horizontal') },
-      { label: '左右に分割', run: () => split('vertical') },
-      ...(layout.split ? [{ label: '分割を解除', run: closeSplit }] : []),
-      { label: 'コマンドパレット', shortcut: keys.bindings.find(item => item.id === 'palette')?.sequence.join(' '), run: () => void showPicker('commands') },
-      { label: 'パフォーマンス…', run: () => void native<Metrics>('app_metrics').then(setMetrics).catch(notify) },
-      { label: '既存ファイルを自動保存', checked: settings.autoSave, run: () => setSettings(current => ({ ...current, autoSave: !current.autoSave })) },
-      { label: 'キーバインド設定…', run: () => setShortcutSettings(true) },
-      { label: 'カーソルの動き…', run: () => setMotionSettings('cursor') },
-      { label: 'スクロールの動き…', run: () => setMotionSettings('scroll') },
-      { label: 'ダークテーマ', checked: settings.theme === 'dark', run: toggleTheme },
-      { label: '折り返し', checked: settings.wrap, run: () => setSettings(current => ({ ...current, wrap: !current.wrap })) },
+      { label: t('上下に分割'), run: () => split('horizontal') },
+      { label: t('左右に分割'), run: () => split('vertical') },
+      ...(layout.split ? [{ label: t('分割を解除'), run: closeSplit }] : []),
+      { label: t('コマンドパレット'), shortcut: keys.bindings.find(item => item.id === 'palette')?.sequence.join(' '), run: () => void showPicker('commands') },
+      { label: t('パフォーマンス…'), run: () => void native<Metrics>('app_metrics').then(setMetrics).catch(notify) },
+      { label: t('既存ファイルを自動保存'), checked: settings.autoSave, run: () => setSettings(current => ({ ...current, autoSave: !current.autoSave })) },
+      { label: t('キーバインド設定…'), run: () => setShortcutSettings(true) },
+      { label: t('カーソルの動き…'), run: () => setMotionSettings('cursor') },
+      { label: t('スクロールの動き…'), run: () => setMotionSettings('scroll') },
+      { label: t('ダークテーマ'), checked: settings.theme === 'dark', run: toggleTheme },
+      { label: t('折り返し'), checked: settings.wrap, run: () => setSettings(current => ({ ...current, wrap: !current.wrap })) },
       ...(['absolute', 'relative', 'off'] as const).map((numbers, index) => ({
-        label: ['行番号', '相対行番号', '行番号を非表示'][index], checked: settings.numbers === numbers,
+        label: [t('行番号'), t('相対行番号'), t('行番号を非表示')][index], checked: settings.numbers === numbers,
         run: () => setSettings(current => ({ ...current, numbers })),
       })),
-      { label: '文字を拡大', shortcut: `${mod}+`, run: () => font(1) },
-      { label: '文字を縮小', shortcut: `${mod}−`, run: () => font(-1) },
-      { label: 'Vim操作', checked: settings.vim, run: () => {
+      { label: t('文字を拡大'), shortcut: `${mod}+`, run: () => font(1) },
+      { label: t('文字を縮小'), shortcut: `${mod}−`, run: () => font(-1) },
+      { label: t('Vim操作'), checked: settings.vim, run: () => {
         setSettings(current => ({ ...current, vim: !current.vim }))
         workspace.getView()?.focus()
       } },
@@ -832,20 +839,20 @@ export function App() {
 
   return <main className="app" data-compact={compact ? true : undefined}>
     <header className="toolbar select-none">
-      {!compact && <button className="icon-button" type="button" aria-label="エクスプローラー" title="エクスプローラー" aria-pressed={explorerVisible} onClick={toggleExplorer}><PanelLeft size={16} /></button>}
+      {!compact && <button className="icon-button" type="button" aria-label={t('エクスプローラー')} title={t('エクスプローラー')} aria-pressed={explorerVisible} onClick={toggleExplorer}><PanelLeft size={16} /></button>}
       <div className="brand"><img src={logo} alt="" /><strong>LazyFusen</strong></div>
       <MenuBar groups={menu} />
       <span className="toolbar-spacer" />
-      {desktop && <button className="icon-button" type="button" aria-label="常に手前に表示"
-        title={settings.alwaysOnTop ? '前面固定を解除' : '常に手前に表示'}
+      {desktop && <button className="icon-button" type="button" aria-label={t('常に手前に表示')}
+        title={settings.alwaysOnTop ? t('前面固定を解除') : t('常に手前に表示')}
         aria-pressed={settings.alwaysOnTop} disabled={pinPending} onClick={toggleWindowPin}><Pin size={15} /></button>}
-      <button className="icon-button theme-button" type="button" title="テーマを切り替え" aria-label="テーマを切り替え" onClick={toggleTheme}>
+      <button className="icon-button theme-button" type="button" title={t('テーマを切り替え')} aria-label={t('テーマを切り替え')} onClick={toggleTheme}>
         {settings.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
       </button>
     </header>
     <div className="tab-row select-none">
       <TabStrip tabs={tabs} active={active} select={activate} close={id => void close(id)} reorder={(id, target) => workspace.reorder(id, target)} />
-      <button className="icon-button new-tab" type="button" title="新規タブ" aria-label="新規タブ" onClick={newTab}><Plus size={17} /></button>
+      <button className="icon-button new-tab" type="button" title={t('新規タブ')} aria-label={t('新規タブ')} onClick={newTab}><Plus size={17} /></button>
     </div>
     <div className="work-area">
       {explorer && <Suspense fallback={null}>
@@ -864,11 +871,11 @@ export function App() {
           const id = layout[paneId]
           if (!id) return null
           return <section className="editor-pane" key={paneId} data-active-pane={layout.pane === paneId}
-            aria-label={paneId === 'primary' ? 'メインペイン' : '分割ペイン'}>
+            aria-label={paneId === 'primary' ? t('メインペイン') : t('分割ペイン')}>
             {layout.split && <div className="pane-label">
               <span>{tabs.find(item => item.id === id)?.name}</span>
-              {paneId === 'secondary' && <button type="button" className="icon-button" title="分割を解除"
-                aria-label="分割を解除" onClick={closeSplit}><X size={13} /></button>}
+              {paneId === 'secondary' && <button type="button" className="icon-button" title={t('分割を解除')}
+                aria-label={t('分割を解除')} onClick={closeSplit}><X size={13} /></button>}
             </div>}
             <EditorPane id={id} workspace={workspace} activate={view => onPaneFocus(paneId, id, view)}
               onEx={action => onEx(action, id)} autoInsert={layout.pane === paneId && insertId === id}
@@ -876,16 +883,16 @@ export function App() {
           </section>
         })}
         {keys.guide && <KeyboardGuide bindings={keys.guideBindings} prefix={keys.guide.prefix} select={keys.select} />}
-        {dropping && <div className="drop-target">ドロップして開く</div>}
+        {dropping && <div className="drop-target">{t('ドロップして開く')}</div>}
       </div>
     </div>
     <StatusBar tab={tab} workspace={workspace} />
     {notice && <div className="notice" role="status"><span>{notice}</span>
-      <button className="icon-button" type="button" aria-label="通知を閉じる" onClick={() => setNotice('')}><X size={15} /></button>
+      <button className="icon-button" type="button" aria-label={t('通知を閉じる')} onClick={() => setNotice('')}><X size={15} /></button>
     </div>}
     {picker && <Suspense fallback={null}>
       <Picker kind={picker} root={root} recent={recent} hidden={settings.hidden}
-        commands={menu.flatMap(group => group.items).filter(item => item.label !== 'コマンドパレット')}
+        commands={menu.flatMap(group => group.items).filter(item => item.label !== t('コマンドパレット'))}
         onOpen={(hit: SearchHit) => void openEntry(hit.path, hit.line)}
         onClose={accepted => {
           const fromExplorer = pickerFromExplorer.current
@@ -899,16 +906,16 @@ export function App() {
           } else requestAnimationFrame(() => focusEditor())
         }} />
     </Suspense>}
-    {metrics && <Modal title="パフォーマンス" cancel={() => setMetrics(null)}>
+    {metrics && <Modal title={t('パフォーマンス')} cancel={() => setMetrics(null)}>
       <div className="dialog-body">
-        <h2>パフォーマンス</h2>
+        <h2>{t('パフォーマンス')}</h2>
         <dl className="metrics">
-          <dt>起動からエディタ準備</dt><dd>{metrics.startupMs === null ? '計測中' : `${metrics.startupMs.toFixed(1)} ms`}</dd>
-          <dt>アプリ本体のメモリ</dt><dd>{metrics.memoryBytes === null ? '取得できません' : `${(metrics.memoryBytes / 1024 / 1024).toFixed(1)} MiB`}</dd>
-          <dt>最後に開いたファイルの読み込み</dt><dd>{lastOpen ? `${lastOpen.elapsedMs.toFixed(1)} ms` : 'ファイルを開いてください'}</dd>
+          <dt>{t('起動からエディタ準備')}</dt><dd>{metrics.startupMs === null ? t('計測中') : `${metrics.startupMs.toFixed(1)} ms`}</dd>
+          <dt>{t('アプリ本体のメモリ')}</dt><dd>{metrics.memoryBytes === null ? t('取得できません') : `${(metrics.memoryBytes / 1024 / 1024).toFixed(1)} MiB`}</dd>
+          <dt>{t('最後に開いたファイルの読み込み')}</dt><dd>{lastOpen ? `${lastOpen.elapsedMs.toFixed(1)} ms` : t('ファイルを開いてください')}</dd>
           {lastOpen && <><dt>{lastOpen.name}</dt><dd>{lastOpen.bytes.toLocaleString()} B</dd></>}
         </dl>
-        <div className="dialog-actions"><button type="button" onClick={() => setMetrics(null)}>閉じる</button></div>
+        <div className="dialog-actions"><button type="button" onClick={() => setMetrics(null)}>{t('閉じる')}</button></div>
       </div>
     </Modal>}
     {motionOption && <Modal title={motionOption.title} cancel={closeMotionSettings}>
@@ -916,20 +923,20 @@ export function App() {
         <h2>{motionOption.title}</h2>
         <div className="range-settings">
           <label htmlFor={motionOption.setting}>{motionOption.label}</label>
-          <output htmlFor={motionOption.setting}>{motionDuration ? `${motionDuration} ms` : 'オフ'}</output>
+          <output htmlFor={motionOption.setting}>{motionDuration ? `${motionDuration} ms` : t('オフ')}</output>
           <input id={motionOption.setting} type="range" min={0} max={motionOption.max} step={10} data-autofocus
             value={motionDuration}
-            aria-valuetext={motionDuration ? `${motionDuration} ミリ秒` : 'オフ'}
+            aria-valuetext={motionDuration ? `${motionDuration} ${t('ミリ秒')}` : t('オフ')}
             onChange={event => setSettings(current => ({ ...current, [motionOption.setting]: event.target.valueAsNumber }))} />
         </div>
-        <div className="dialog-actions"><button className="primary" type="button" onClick={closeMotionSettings}>閉じる</button></div>
+        <div className="dialog-actions"><button className="primary" type="button" onClick={closeMotionSettings}>{t('閉じる')}</button></div>
       </div>
     </Modal>}
-    {opacitySettings && <Modal title="ウィンドウの不透明度" cancel={closeOpacitySettings}>
+    {opacitySettings && <Modal title={t('ウィンドウの不透明度')} cancel={closeOpacitySettings}>
       <div className="dialog-body">
-        <h2>ウィンドウの不透明度</h2>
+        <h2>{t('ウィンドウの不透明度')}</h2>
         <div className="range-settings">
-          <label htmlFor="window-opacity">不透明度</label>
+          <label htmlFor="window-opacity">{t('不透明度')}</label>
           <output htmlFor="window-opacity">{opacity}%</output>
           <input id="window-opacity" type="range" min={windowOpacityMin} max={100} step={1} data-autofocus
             value={opacity} aria-valuetext={`${opacity}%`}
@@ -937,8 +944,8 @@ export function App() {
         </div>
         {opacityError && <p className="field-error" role="alert">{opacityError}</p>}
         <div className="dialog-actions">
-          <button type="button" onClick={() => changeWindowOpacity(100)}>100%に戻す</button>
-          <button className="primary" type="button" onClick={closeOpacitySettings}>閉じる</button>
+          <button type="button" onClick={() => changeWindowOpacity(100)}>{t('100%に戻す')}</button>
+          <button className="primary" type="button" onClick={closeOpacitySettings}>{t('閉じる')}</button>
         </div>
       </div>
     </Modal>}

@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { ChevronDown, ChevronRight, CircleHelp, FileCode2, FileJson2, FileText, Folder, FolderOpen, FolderSearch, Plus, RefreshCw, X } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
@@ -24,7 +25,7 @@ type ExplorerProps = {
   ask: (spec: DialogSpec) => Promise<{ choice: string; input?: string }>
 }
 
-const cancel = { value: 'cancel', label: 'キャンセル' }
+const cancel = { value: 'cancel', get label() { return t('キャンセル') } }
 const keyLabels: Record<string, string> = { ArrowDown: '↓', ArrowUp: '↑', ArrowLeft: '←', ArrowRight: '→', ContextMenu: 'Menu' }
 
 function icon(entry: Entry, expanded: boolean) {
@@ -41,7 +42,7 @@ function stemLength(row: Row) {
 
 function copyName(row: Row) {
   const length = stemLength(row)
-  return `${row.name.slice(0, length)} のコピー${row.name.slice(length)}`
+  return `${row.name.slice(0, length)} ${t('のコピー')}${row.name.slice(length)}`
 }
 
 function expandParents(expanded: string[], root: string, path: string) {
@@ -216,11 +217,11 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
         case 'directory': {
           const folder = action === 'directory'
           const response = await ask({
-            title: folder ? '新規フォルダ' : '新規ファイル',
-            message: folder ? directory : `${directory} に作成します。名前の末尾に / を付けるとフォルダを作成します。`,
-            input: { label: '名前', required: true, placeholder: folder ? '資料' : 'メモ.md',
+            title: folder ? t('新規フォルダ') : t('新規ファイル'),
+            message: folder ? directory : `${directory} ${t('に作成します。名前の末尾に / を付けるとフォルダを作成します。')}`,
+            input: { label: t('名前'), required: true, placeholder: folder ? t('資料') : t('メモ.md'),
               initial: draft, selectTo: draft?.length },
-            choices: [cancel, { value: 'apply', label: '作成', primary: true }],
+            choices: [cancel, { value: 'apply', label: t('作成'), primary: true }],
           })
           if (response.choice !== 'apply' || !response.input) return
           draft = response.input
@@ -232,10 +233,10 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
         case 'basename': {
           if (!row) return
           const response = await ask({
-            title: '名前を変更',
-            input: { label: '新しい名前', required: true, initial: row.name,
+            title: t('名前を変更'),
+            input: { label: t('新しい名前'), required: true, initial: row.name,
               selectTo: action === 'basename' ? stemLength(row) : row.name.length },
-            choices: [cancel, { value: 'apply', label: '変更', primary: true }],
+            choices: [cancel, { value: 'apply', label: t('変更'), primary: true }],
           })
           if (response.choice !== 'apply' || !response.input) return
           target = await editEntry('rename', { source: row.path, name: response.input })
@@ -245,8 +246,8 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
         case 'trash': {
           if (!row) return
           const response = await ask({
-            title: 'ごみ箱へ移動しますか？', message: row.path,
-            choices: [cancel, { value: 'trash', label: '移動', danger: true }],
+            title: t('ごみ箱へ移動しますか？'), message: row.path,
+            choices: [cancel, { value: 'trash', label: t('移動'), danger: true }],
           })
           if (response.choice !== 'trash') return
           await editEntry('trash', { source: row.path })
@@ -266,9 +267,9 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
           const relative = relativePath(root, row.path)
           const initial = copy ? relative.slice(0, -row.name.length) + copyName(row) : relative
           const response = await ask({
-            title: copy ? '項目をコピー' : '項目を移動',
-            input: { label: '開いているフォルダからの相対パス', initial, selectTo: initial.length, required: true },
-            choices: [cancel, { value: 'apply', label: copy ? 'コピー' : '移動', primary: true }],
+            title: copy ? t('項目をコピー') : t('項目を移動'),
+            input: { label: t('開いているフォルダからの相対パス'), initial, selectTo: initial.length, required: true },
+            choices: [cancel, { value: 'apply', label: copy ? t('コピー') : t('移動'), primary: true }],
           })
           if (response.choice !== 'apply' || !response.input) return
           target = await editEntry(action, { source: row.path, directory: root, name: response.input })
@@ -276,7 +277,7 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
           break
         }
         case 'paste': {
-          if (!clip) { onError(new Error('y または x で貼り付け元を選んでください')); return }
+          if (!clip) { onError(new Error(t('y または x で貼り付け元を選んでください'))); return }
           const sameDirectory = clip.row.parent === directory
           const name = sameDirectory && !clip.cut ? copyName(clip.row) : clip.row.name
           target = await editEntry(clip.cut ? 'move' : 'copy', { source: clip.row.path, directory, name })
@@ -316,13 +317,13 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
 
   async function showHelp() {
     await ask({
-      title: 'エクスプローラーのキー操作',
+      title: t('エクスプローラーのキー操作'),
       details: <dl className="tree-key-help">
         {treeBindings.map(({ action, keys, label }) => <div key={action}>
           <dt>{keys.map(key => <kbd key={key}>{keyLabels[key] ?? key}</kbd>)}</dt><dd>{label}</dd>
         </div>)}
       </dl>,
-      choices: [{ value: 'cancel', label: '閉じる' }],
+      choices: [{ value: 'cancel', label: t('閉じる') }],
     })
     setFocusRequest({ path: current?.path ?? null })
   }
@@ -384,29 +385,29 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
 
   const items = menu ? [
     ...(menu.row ? [
-      { label: '開く・展開', hint: 'Enter', run: () => menu.row && enter(menu.row) },
-      { label: '名前を変更', hint: 'r', run: () => void change('rename', menu.row) },
-      { label: 'コピー', hint: 'y', run: () => menu.row && setClip({ row: menu.row, cut: false }) },
-      { label: '切り取り', hint: 'x', run: () => menu.row && setClip({ row: menu.row, cut: true }) },
-      { label: 'パスをコピー', hint: 'Y', run: () => menu.row && void writeClipboard(menu.row.path).catch(onError) },
+      { label: t('開く・展開'), hint: 'Enter', run: () => menu.row && enter(menu.row) },
+      { label: t('名前を変更'), hint: 'r', run: () => void change('rename', menu.row) },
+      { label: t('コピー'), hint: 'y', run: () => menu.row && setClip({ row: menu.row, cut: false }) },
+      { label: t('切り取り'), hint: 'x', run: () => menu.row && setClip({ row: menu.row, cut: true }) },
+      { label: t('パスをコピー'), hint: 'Y', run: () => menu.row && void writeClipboard(menu.row.path).catch(onError) },
     ] : []),
-    { label: '新規ファイル', hint: 'a', run: () => void change('create', menu.row) },
-    { label: '新規フォルダ', hint: 'A', run: () => void change('directory', menu.row) },
-    ...(clip ? [{ label: '貼り付け', hint: 'p', run: () => void change('paste', menu.row) }] : []),
-    ...(menu.row ? [{ label: 'ごみ箱へ移動', hint: 'd', run: () => void change('trash', menu.row) }] : []),
-    { label: hidden ? '隠しファイルを非表示' : '隠しファイルを表示', hint: 'H', run: onToggleHidden },
+    { label: t('新規ファイル'), hint: 'a', run: () => void change('create', menu.row) },
+    { label: t('新規フォルダ'), hint: 'A', run: () => void change('directory', menu.row) },
+    ...(clip ? [{ label: t('貼り付け'), hint: 'p', run: () => void change('paste', menu.row) }] : []),
+    ...(menu.row ? [{ label: t('ごみ箱へ移動'), hint: 'd', run: () => void change('trash', menu.row) }] : []),
+    { label: hidden ? t('隠しファイルを非表示') : t('隠しファイルを表示'), hint: 'H', run: onToggleHidden },
   ] : []
-  return <aside className="explorer select-none" style={{ width }} hidden={!visible} onKeyDown={keydown} aria-label="エクスプローラー">
+  return <aside className="explorer select-none" style={{ width }} hidden={!visible} onKeyDown={keydown} aria-label={t('エクスプローラー')}>
     <div className="explorer-head">
-      <span>エクスプローラー</span>
-      <button type="button" className="icon-button" title="フォルダを開く" aria-label="フォルダを開く" onClick={() => onOpenFolder()}><FolderSearch size={15} /></button>
-      {root && <button type="button" className="icon-button" title="新規ファイル (a)" aria-label="新規ファイル" onClick={() => void change('create', current?.path === root ? undefined : current)}><Plus size={15} /></button>}
-      {root && <button type="button" className="icon-button" title="再読み込み (R)" aria-label="再読み込み" onClick={reload}><RefreshCw size={14} /></button>}
-      <button type="button" className="icon-button" title="キー操作一覧 (?)" aria-label="キー操作一覧" onClick={() => void showHelp()}><CircleHelp size={14} /></button>
-      <button type="button" className="icon-button" title="エクスプローラーを閉じる (q)" aria-label="エクスプローラーを閉じる" onClick={onClose}><X size={15} /></button>
+      <span>{t('エクスプローラー')}</span>
+      <button type="button" className="icon-button" title={t('フォルダを開く')} aria-label={t('フォルダを開く')} onClick={() => onOpenFolder()}><FolderSearch size={15} /></button>
+      {root && <button type="button" className="icon-button" title={t('新規ファイル (a)')} aria-label={t('新規ファイル')} onClick={() => void change('create', current?.path === root ? undefined : current)}><Plus size={15} /></button>}
+      {root && <button type="button" className="icon-button" title={t('再読み込み (R)')} aria-label={t('再読み込み')} onClick={reload}><RefreshCw size={14} /></button>}
+      <button type="button" className="icon-button" title={t('キー操作一覧 (?)')} aria-label={t('キー操作一覧')} onClick={() => void showHelp()}><CircleHelp size={14} /></button>
+      <button type="button" className="icon-button" title={t('エクスプローラーを閉じる (q)')} aria-label={t('エクスプローラーを閉じる')} onClick={onClose}><X size={15} /></button>
     </div>
     {root ? <>
-      <div className="explorer-tree" role="tree" aria-label="フォルダ内の項目" aria-busy={loading} tabIndex={0}
+      <div className="explorer-tree" role="tree" aria-label={t('フォルダ内の項目')} aria-busy={loading} tabIndex={0}
         ref={tree} onContextMenu={event => {
           if (event.target === event.currentTarget) { event.preventDefault(); context(event.clientX, event.clientY) }
         }}>
@@ -436,13 +437,13 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
             {icon(item, expandedItem)}<span className="entry-name">{item.name}</span>
           </button>
         })}
-        {rows.length === 1 && !loading && <p className="tree-empty">項目がありません。<kbd>a</kbd> で作成できます。</p>}
+        {rows.length === 1 && !loading && <p className="tree-empty">{t('項目がありません。')}<kbd>a</kbd> {t('で作成できます。')}</p>}
       </div>
       {clip && <p className="tree-clipboard" role="status" title={clip.row.path}>
-        {clip.cut ? '切り取り' : 'コピー'}済み <span>{clip.row.name}</span> <kbd>p</kbd>
+        {clip.cut ? t('切り取り済み') : t('コピー済み')} <span>{clip.row.name}</span> <kbd>p</kbd>
       </p>}
-    </> : <div className="tree-start"><button type="button" ref={start} onClick={() => onOpenFolder()}><FolderOpen size={16} /> フォルダを開く…</button></div>}
-    {menu && <div className="menu-list tree-menu" role="menu" aria-label="項目操作" ref={contextMenu}
+    </> : <div className="tree-start"><button type="button" ref={start} onClick={() => onOpenFolder()}><FolderOpen size={16} /> {t('フォルダを開く…')}</button></div>}
+    {menu && <div className="menu-list tree-menu" role="menu" aria-label={t('項目操作')} ref={contextMenu}
       style={{ left: menu.x, top: menu.y }} onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -463,7 +464,7 @@ export default function Explorer({ visible, root, activePath, hidden, diskVersio
         {item.label}<kbd>{item.hint}</kbd>
       </button>)}
     </div>}
-    <div className="explorer-resize" role="separator" aria-label="エクスプローラーの幅" aria-orientation="vertical"
+    <div className="explorer-resize" role="separator" aria-label={t('エクスプローラーの幅')} aria-orientation="vertical"
       aria-valuenow={width} aria-valuemin={175} aria-valuemax={460} tabIndex={0}
       onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerMove={event => {

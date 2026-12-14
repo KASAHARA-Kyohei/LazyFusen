@@ -1,3 +1,4 @@
+import { localizeError, t } from './i18n'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 export type Encoding = 'utf8' | 'utf8-bom' | 'cp932'
@@ -43,14 +44,14 @@ export const writeClipboard = (text: string) =>
 export function nativeError(error: unknown): NativeError {
   if (typeof error === 'object' && error !== null && 'kind' in error && 'message' in error
     && typeof error.kind === 'string' && typeof error.message === 'string') {
-    return { kind: error.kind, message: error.message,
+    return { kind: error.kind, message: localizeError(error.message),
       revision: 'revision' in error && typeof error.revision === 'string' ? error.revision : null }
   }
   return { kind: 'unknown', message: error instanceof Error ? error.message : String(error) }
 }
 
 export function native<T>(command: string, args?: Record<string, unknown>) {
-  if (!desktop) return Promise.reject(new Error('この操作にはLazyFusenのデスクトップアプリが必要です'))
+  if (!desktop) return Promise.reject(new Error(t('この操作にはLazyFusenのデスクトップアプリが必要です')))
   return invoke<T>(command, args)
 }
 

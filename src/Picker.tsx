@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 import { CornerDownLeft, FileSearch, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fileName, native, nativeError } from './native'
@@ -7,9 +8,9 @@ import type { MenuItem } from './ui'
 
 export type PickerKind = 'files' | 'grep' | 'recent' | 'commands'
 type Item = { id: string; title: string; detail?: string; shortcut?: string; run: () => void }
-const titles: Record<PickerKind, string> = {
-  files: 'ファイル検索', grep: 'フォルダ内の文字列検索', recent: '最近開いたファイル', commands: 'コマンドパレット',
-}
+const titles = (): Record<PickerKind, string> => ({
+  files: t('ファイル検索'), grep: t('フォルダ内の文字列検索'), recent: t('最近開いたファイル'), commands: t('コマンドパレット'),
+})
 
 function fuzzy(text: string, query: string) {
   let start = 0
@@ -80,15 +81,16 @@ export default function Picker({ kind, root, recent, commands, hidden, onOpen, o
 
   function run(item: Item) { onClose(true); item.run() }
 
-  return <Modal title={titles[kind]} className="picker" cancel={() => onClose()}>
+  const title = titles()[kind]
+  return <Modal title={title} className="picker" cancel={() => onClose()}>
     <div className="picker-body">
-      <div className="picker-title"><h2>{titles[kind]}</h2>
-        <button type="button" className="icon-button" aria-label="検索を閉じる" onClick={() => onClose()}><X size={15} /></button>
+      <div className="picker-title"><h2>{title}</h2>
+        <button type="button" className="icon-button" aria-label={t('検索を閉じる')} onClick={() => onClose()}><X size={15} /></button>
       </div>
       <div className="picker-input"><Search size={16} />
-        <input data-autofocus role="combobox" aria-label={titles[kind]} aria-controls="picker-results"
+        <input data-autofocus role="combobox" aria-label={title} aria-controls="picker-results"
           aria-expanded={true} aria-autocomplete="list" aria-activedescendant={items[index] ? `hit-${index}` : undefined}
-          value={query} placeholder={kind === 'grep' ? '検索する文字列…' : '入力して絞り込み…'}
+          value={query} placeholder={kind === 'grep' ? t('検索する文字列…') : t('入力して絞り込み…')}
           onChange={event => { setQuery(event.target.value); setSelected(0); setRequest({ query: event.target.value }) }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
@@ -106,14 +108,15 @@ export default function Picker({ kind, root, recent, commands, hidden, onOpen, o
           <span><strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}</span>
           {item.shortcut && <kbd>{item.shortcut}</kbd>}
         </button>)}
-        {items.length === 0 && <p className="picker-empty">{current?.error ?? (loading ? '検索中…'
-          : remote && !root ? '検索するフォルダを開いてください'
-          : kind === 'grep' && !query.trim() ? '検索する文字列を入力してください'
-          : '候補がありません')}</p>}
+        {items.length === 0 && <p className="picker-empty">{current?.error ?? (loading ? t('検索中…')
+          : remote && !root ? t('検索するフォルダを開いてください')
+          : kind === 'grep' && !query.trim() ? t('検索する文字列を入力してください')
+          : t('候補がありません'))}</p>}
       </div>
       <div className="picker-footer">
-        <span>{current?.result?.limited ? `上限に達しました（${items.length} 件表示）` : `${items.length} 件`}</span>
-        <kbd>↑ ↓ 選択</kbd><kbd><CornerDownLeft size={12} /> 開く</kbd><kbd>Esc キャンセル</kbd>
+        <span>{locale === 'en' ? `${current?.result?.limited ? 'Limit reached · ' : ''}Results: ${items.length}`
+          : current?.result?.limited ? `上限に達しました（${items.length} 件表示）` : `${items.length} 件`}</span>
+        <kbd>{t('↑ ↓ 選択')}</kbd><kbd><CornerDownLeft size={12} /> {t('開く')}</kbd><kbd>{t('Esc キャンセル')}</kbd>
       </div>
     </div>
   </Modal>

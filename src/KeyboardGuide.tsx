@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { t } from './i18n'
+import { useCallback, useRef, useState } from 'react'
 import { getCM } from '@replit/codemirror-vim'
 import type { EditorView } from '@codemirror/view'
 import { compileBindings, defaultWindowShortcut, exEntries, keyboardChord, matching, windowShortcutFromKey } from './bindings'
@@ -9,7 +10,7 @@ type Origin = 'editor' | 'explorer'
 type Guide = { prefix: string[]; origin: Origin }
 
 export function useKeyboardGuide(overrides: Bindings, enabled: boolean, run: (shortcut: Shortcut, origin: Origin) => void) {
-  const bindings = useMemo(() => compileBindings(overrides), [overrides])
+  const bindings = compileBindings(overrides)
   const [guide, setGuide] = useState<Guide | null>(null)
   const pending = useRef<Guide | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -82,18 +83,18 @@ export function KeyboardGuide({ bindings, prefix, select }: {
     const key = item.sequence[prefix.length]
     if (!key) continue
     const id = item.sequence.length === prefix.length + 1 ? item.id : undefined
-    available.set(key, { label: id ? item.label : item.group || 'コマンド', id })
+    available.set(key, { label: id ? item.label : item.group || t('コマンド'), id })
   }
   if (!available.size) return null
-  return <aside className="which-key select-none" aria-label="キーガイド">
-    <div className="which-heading"><span>キーガイド</span><kbd>{prefix.join(' › ')}</kbd></div>
+  return <aside className="which-key select-none" aria-label={t('キーガイド')}>
+    <div className="which-heading"><span>{t('キーガイド')}</span><kbd>{prefix.join(' › ')}</kbd></div>
     <div className="which-options">
       {[...available].map(([key, item]) => <button type="button" key={key}
         onMouseDown={event => event.preventDefault()} onClick={() => select([...prefix, key], item.id)}>
         <kbd>{key}</kbd><span>{item.label}</span>{!item.id && <span className="guide-arrow">›</span>}
       </button>)}
     </div>
-    <div className="which-close"><kbd>Esc</kbd> 閉じる</div>
+    <div className="which-close"><kbd>Esc</kbd> {t('閉じる')}</div>
   </aside>
 }
 
@@ -107,7 +108,7 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
   const [recording, setRecording] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  return <Modal title="キーバインド設定" className="settings-modal" cancel={() => { if (!saving) cancel() }}>
+  return <Modal title={t('キーバインド設定')} className="settings-modal" cancel={() => { if (!saving) cancel() }}>
     <form className="dialog-body" onSubmit={async event => {
       event.preventDefault()
       if (saving) return
@@ -117,10 +118,10 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
       catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)) }
       finally { setSaving(false) }
     }}>
-      <h2>キーバインド設定</h2>
+      <h2>{t('キーバインド設定')}</h2>
       {windowShortcut !== undefined && <div className="window-shortcut-field">
-        <label>表示・非表示（グローバル）
-          <input spellCheck={false} placeholder="無効" value={shortcut} disabled={saving}
+        <label>{t('表示・非表示（グローバル）')}
+          <input spellCheck={false} placeholder={t('無効')} value={shortcut} disabled={saving}
             onChange={event => setShortcut(event.target.value)} />
         </label>
         <button type="button" aria-pressed={recording} disabled={saving} onClick={() => setRecording(current => !current)}
@@ -135,10 +136,10 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
               setShortcut(next)
               setRecording(false)
             }
-          }}>{recording ? '同時押しを入力…' : 'キーを記録'}</button>
-        <p>他のアプリの使用中にも使えます。空欄で無効になります。</p>
+          }}>{recording ? t('同時押しを入力…') : t('キーを記録')}</button>
+        <p>{t('他のアプリの使用中にも使えます。空欄で無効になります。')}</p>
       </div>}
-      <p>連続入力は空白、同時押しは + で区切ります。例は Space f f または Ctrl+S です。</p>
+      <p>{t('連続入力は空白、同時押しは + で区切ります。例は Space f f または Ctrl+S です。')}</p>
       <div className="shortcut-fields">
         {compileBindings({}).map(binding => <label key={binding.id}>{binding.label}
           <input spellCheck={false} disabled={saving} placeholder={binding.keys} value={values[binding.id] ?? ''}
@@ -151,9 +152,9 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
       </div>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" disabled={saving} onClick={() => { setValues({}); setCommands({}); setShortcut(defaultWindowShortcut); setError('') }}>既定に戻す</button>
-        <button type="button" disabled={saving} onClick={cancel}>キャンセル</button>
-        <button className="primary" type="submit" disabled={saving}>適用</button>
+        <button type="button" disabled={saving} onClick={() => { setValues({}); setCommands({}); setShortcut(defaultWindowShortcut); setError('') }}>{t('既定に戻す')}</button>
+        <button type="button" disabled={saving} onClick={cancel}>{t('キャンセル')}</button>
+        <button className="primary" type="submit" disabled={saving}>{t('適用')}</button>
       </div>
     </form>
   </Modal>

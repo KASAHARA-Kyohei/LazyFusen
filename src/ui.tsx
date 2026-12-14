@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { FileCode2, FileText, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import type { FormEvent, PointerEvent, ReactNode } from 'react'
@@ -64,7 +65,7 @@ export function TabStrip({ tabs, active, select, close, reorder }: {
       reorder(drag.current.id, target)
     }
   }
-  return <div className="tab-strip" role="tablist" aria-label="ファイルタブ">
+  return <div className="tab-strip" role="tablist" aria-label={t('ファイルタブ')}>
     {tabs.map((tab, index) => <div className="tab" data-tab={tab.id} data-active={tab.id === active} key={tab.id}>
       <button className="tab-select" role="tab" type="button" aria-selected={tab.id === active} title={tab.path ?? tab.name}
         onClick={() => select(tab.id)} onPointerDown={event => start(event, tab.id)} onPointerMove={move}
@@ -76,9 +77,9 @@ export function TabStrip({ tabs, active, select, close, reorder }: {
         }}>
         {tab.language === 'Plain Text' ? <FileText size={14} /> : <FileCode2 size={14} />}
         <span>{tab.name}</span>
-        {tab.dirty && <span className="dirty-dot" title="未保存" aria-label="未保存" />}
+        {tab.dirty && <span className="dirty-dot" title={t('未保存')} aria-label={t('未保存')} />}
       </button>
-      <button type="button" className="icon-button tab-close" aria-label={`${tab.name}を閉じる`} onClick={() => close(tab.id)}><X size={13} /></button>
+      <button type="button" className="icon-button tab-close" aria-label={`${t('閉じる')} · ${tab.name}`} onClick={() => close(tab.id)}><X size={13} /></button>
     </div>)}
   </div>
 }

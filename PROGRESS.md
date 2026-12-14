@@ -35,6 +35,11 @@ Neo-tree 風エクスプローラーでは、作成・名前変更の Enter 確�
 - ローカルで pnpm build、Vitest 8 件、cargo fmt のチェック、Rust テスト 11 件が成功。macOS arm64 の Tauri ビルド、DMG の整合性、アドホック署名を確認。Apple 公証なし。
 - この変更の GitHub Actions と Windows 実機での検証は未実施。OS と他アプリ間のコピー・貼り付けは README の手順で要確認。
 
+## JSONL ハイライト
+
+- `.jsonl` / `.ndjson` の自動判定とステータスバーからの切り替えに対応。各行を独立して色分けする。既存の大容量ファイル向け制限は共通。
+- 拡張子判定、未完の文字列の次の行、エスケープ、日本語キー、指数表記、真偽値、null をテスト。pnpm build、Vitest 9 件、cargo fmt のチェック、Rust テスト 11 件が成功。
+
 ## 検証が残っている項目
 
 - Windows 10 / 11 の実機で NSIS、WebView2、ポータブル ZIP、ファイル関連付け、右クリックメニュー、ごみ箱、ドロップ、Microsoft IME を確認する。[Windows 実機の確認手順](README.md#windows-実機の確認手順)

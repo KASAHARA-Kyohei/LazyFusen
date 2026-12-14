@@ -7,6 +7,7 @@ const languages = [
   { name: 'Python', suffix: ['py', 'pyw'], load: () => import('@codemirror/lang-python').then(m => m.python()) },
   { name: 'Rust', suffix: ['rs'], load: () => import('@codemirror/lang-rust').then(m => m.rust()) },
   { name: 'JSON', suffix: ['json', 'jsonc'], load: () => import('@codemirror/lang-json').then(m => m.json()) },
+  { name: 'JSONL', suffix: ['jsonl', 'ndjson'], load: () => import('./jsonl').then(m => m.jsonl) },
   { name: 'HTML', suffix: ['html', 'htm'], load: () => import('@codemirror/lang-html').then(m => m.html()) },
   { name: 'CSS', suffix: ['css'], load: () => import('@codemirror/lang-css').then(m => m.css()) },
   { name: 'YAML', suffix: ['yaml', 'yml'], load: () => import('@codemirror/lang-yaml').then(m => m.yaml()) },

@@ -64,7 +64,7 @@ Vim の `yy`、`yw`、範囲選択後の `y` は OS のクリップボードに�
 
 「表示 → スクロールの動き」で、ホイールの縦スクロールと Vim の `Ctrl+D` / `Ctrl+U` の移動時間を 0〜320 ms に設定できます。既定は 160 ms です。0、または OS で動きの軽減を有効にすると通常のスクロールになります。トラックパッドなどの細かな入力は OS の挙動を維持します。カーソルの設定とは独立して保存されます。
 
-エディタは Plain Text、Markdown、JavaScript、TypeScript、Python、Rust、JSON、HTML、CSS、YAML、SQL に対応します。文書の種類・文字コード・改行コードはステータスバーから変更できます。
+エディタは Plain Text、Markdown、JavaScript、TypeScript、Python、Rust、JSON、JSONL（`.jsonl` / `.ndjson`）、HTML、CSS、YAML、SQL に対応します。文書の種類・文字コード・改行コードはステータスバーから変更できます。
 
 ### ウィンドウの前面固定
 

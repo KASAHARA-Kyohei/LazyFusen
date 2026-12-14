@@ -39,7 +39,7 @@ Vim.defineEx('wq', 'wq', cm => exHandlers.get(cm.cm6)?.('saveClose'))
 const highlighting = HighlightStyle.define([
   { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: 'var(--syntax-mauve)' },
   { tag: [tags.string, tags.regexp, tags.special(tags.string)], color: 'var(--syntax-green)' },
-  { tag: [tags.integer, tags.float, tags.bool, tags.null, tags.atom], color: 'var(--syntax-peach)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--syntax-peach)' },
   { tag: [tags.comment, tags.meta], color: 'var(--muted)', fontStyle: 'italic' },
   { tag: [tags.function(tags.variableName), tags.definition(tags.variableName), tags.link], color: 'var(--syntax-blue)' },
   { tag: [tags.className, tags.typeName, tags.tagName, tags.heading], color: 'var(--syntax-mauve)', fontWeight: '600' },

@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "lazyfusen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "encoding_rs",

@@ -1,10 +1,21 @@
-# LazyFusen
+<h1 align="center">
+  <img src="assets/logo.svg" width="84" alt=""><br>
+  LazyFusen
+</h1>
+
+<p align="center"><strong>Light as a sticky note. Powerful as Vim.</strong></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f9e2af"></a>
+  <a href="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml"><img alt="Build and test" src="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <img alt="Windows 10/11 and macOS" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS-89b4fa">
+</p>
 
 English · [日本語](README.ja.md)
 
-**Light as a sticky note. Powerful as Vim.**
-
 LazyFusen is an offline text editor for Windows 10/11 and macOS. Start typing in a blank note, pin it above another app, or open a folder and search across files. LazyFusen saves recovery copies locally and collects no telemetry.
+
+![Open the Space key guide, switch between JSONL and Markdown in the file tree, and edit a note](assets/demo.gif)
 
 The interface is in Japanese. The menu names below match the labels in the app. CodeMirror provides Vim editing, so you can use it without installing Neovim.
 

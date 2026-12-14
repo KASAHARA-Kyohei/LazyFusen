@@ -1,10 +1,21 @@
-# LazyFusen
+<h1 align="center">
+  <img src="assets/logo.svg" width="84" alt=""><br>
+  LazyFusen
+</h1>
+
+<p align="center"><strong>Light as a sticky note. Powerful as Vim.</strong></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f9e2af"></a>
+  <a href="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml"><img alt="Build and test" src="https://github.com/KASAHARA-Kyohei/LazyFusen/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <img alt="Windows 10/11 and macOS" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS-89b4fa">
+</p>
 
 [English](README.md) · 日本語
 
-**Light as a sticky note. Powerful as Vim.**
-
 Windows 10 / 11 と macOS 向けのテキストエディタです。起動時は空の付箋に入力できます。Esc で NORMAL モードに切り替わり、Space を押すと次のキーの候補が出ます。表示メニューで Vim 操作をオフにできます。アプリの利用はオフラインで完結し、テレメトリーはありません。
+
+![Space でキーガイドを開き、ツリーで JSONL と Markdown を切り替えてメモを追記する様子](assets/demo.gif)
 
 ## インストール
 

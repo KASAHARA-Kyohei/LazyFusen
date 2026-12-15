@@ -9,9 +9,29 @@ export type SavedTab = {
   autoLanguage: boolean
   revision: string | null
   text: string | null
+  textEscaped?: boolean
   dirty: boolean
   anchor: number
   head: number
+}
+
+// In Unicode mode a valid UTF-16 pair is a single code point outside this range.
+export function incompleteCharacter(text: string) {
+  return text.search(/[\uD800-\uDFFF]/u)
+}
+
+// Rust strings require valid Unicode. Quote only affected snapshots so JSON
+// transport preserves the original code units and cursor offsets exactly.
+export function backupText(text: string | null): Pick<SavedTab, 'text' | 'textEscaped'> {
+  if (text === null || incompleteCharacter(text) < 0) return { text }
+  return { text: JSON.stringify(text), textEscaped: true }
+}
+
+export function restoreText(tab: Pick<SavedTab, 'text' | 'textEscaped'>) {
+  if (!tab.textEscaped || tab.text === null) return tab.text
+  const decoded: unknown = JSON.parse(tab.text)
+  if (typeof decoded !== 'string') throw new Error('Invalid recovery text')
+  return decoded
 }
 
 export type SavedSession = {

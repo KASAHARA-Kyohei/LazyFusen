@@ -12,6 +12,7 @@ export function setLocale(value: Locale) {
 }
 
 const english = {
+  '不完全な文字があります。該当の文字を入力し直してから保存してください。': 'Incomplete character. Retype it before saving.',
   '表示・非表示（グローバル）': 'Show or hide (global)',
   '切り取り済み': 'Cut',
   'コピー済み': 'Copied',

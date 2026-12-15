@@ -13,7 +13,7 @@ import { cursorMotion } from './cursorMotion'
 import { detectLanguage, loadLanguage, plainText } from './languages'
 import { defaultFormat, fileName, isDescendant } from './native'
 import type { Format, Opened } from './native'
-import type { SavedTab } from './session'
+import { backupText, restoreText, type SavedTab } from './session'
 import type { Settings } from './settings'
 import { scrollAnimationDuration, smoothScroll } from './smoothScroll'
 
@@ -193,7 +193,7 @@ export class Workspace {
     if (ordinal) this.serial = Math.max(this.serial, Number(ordinal[1] ?? 1))
     const knownLanguage = snapshot && !snapshot.autoLanguage ? snapshot.language : detectLanguage(name)
     const restoredEdit = Boolean(snapshot?.dirty)
-    const text = snapshot?.text ?? opened?.text ?? ''
+    const text = (snapshot && restoreText(snapshot)) ?? opened?.text ?? ''
     const length = text.length
     const large = Math.max(length, opened?.bytes ?? 0) >= largeText
     const state = EditorState.create({
@@ -245,7 +245,7 @@ export class Workspace {
       return [{
         path: tab.path, name: tab.name, format: tab.format, savedFormat: buffer.savedFormat,
         language: tab.language, autoLanguage: buffer.autoLanguage, revision: buffer.revision,
-        text: tab.dirty || !tab.path ? buffer.state.doc.toString() : null,
+        ...backupText(tab.dirty || !tab.path ? buffer.state.doc.toString() : null),
         dirty: tab.dirty, anchor, head,
       }]
     })

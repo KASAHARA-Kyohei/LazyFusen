@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { BackupQueue } from './session'
+import { BackupQueue, backupText, incompleteCharacter, restoreText } from './session'
 
 test('coalesces backup changes and flushes the latest content before closing', async () => {
   vi.useFakeTimers()
@@ -27,4 +27,20 @@ test('coalesces backup changes and flushes the latest content before closing', a
     await vi.runAllTimersAsync()
     expect(writes).toHaveLength(2)
   } finally { vi.useRealTimers() }
+})
+
+test('preserves complete Unicode, literal escape sequences and Windows paths without re-encoding', () => {
+  for (const text of [null, '', '𠮷野家😀', String.raw`C:\Users\日本語\uD83D.txt`]) {
+    expect(backupText(text)).toEqual({ text })
+    expect(restoreText({ text })).toBe(text)
+  }
+})
+
+test('round-trips incomplete UTF-16 through a Unicode-safe session payload', () => {
+  for (const text of ['\ud83dX\ude00ABC', '末尾\ud83d', '\ude00', '😀\n"\\\ud800']) {
+    const snapshot = backupText(text)
+    expect(snapshot.textEscaped).toBe(true)
+    expect(incompleteCharacter(snapshot.text!)).toBe(-1)
+    expect(restoreText(JSON.parse(JSON.stringify(snapshot)))).toBe(text)
+  }
 })

@@ -40,6 +40,8 @@ struct SavedTab {
     auto_language: bool,
     revision: Option<String>,
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_escaped: Option<bool>,
     dirty: bool,
     anchor: usize,
     head: usize,
@@ -363,6 +365,21 @@ mod tests {
         let recovered = recover(dir).unwrap().session.unwrap();
         assert_eq!(recovered.tabs[0].text.as_deref(), Some("復元"));
         assert_eq!(recovered.tabs[0].head, 2);
+        assert_eq!(recovered.tabs[0].text_escaped, None);
+
+        // A paste between the two halves of 😀 used to fail at the IPC boundary.
+        let broken = r#""\ud83dX\ude00ABC""#;
+        let error = serde_json::from_str::<String>(broken).unwrap_err();
+        assert!(error.to_string().contains("unexpected end of hex escape"));
+        let mut snapshot = data.clone();
+        snapshot["tabs"][0]["text"] = json!(broken);
+        snapshot["tabs"][0]["textEscaped"] = json!(true);
+        let session: Session = serde_json::from_value(snapshot).unwrap();
+        save_json(dir, "session.json", &session).unwrap();
+        let tab = &recover(dir).unwrap().session.unwrap().tabs[0];
+        assert_eq!(tab.text.as_deref(), Some(broken));
+        assert_eq!(tab.text_escaped, Some(true));
+
         fs::write(dir.join("session.json"), b"partial").unwrap();
         assert!(recover(dir).unwrap().warning.is_some());
         assert!(!dir.join("session.json").exists());
@@ -394,6 +411,7 @@ mod tests {
                 auto_language: true,
                 revision: None,
                 text: Some("保持する編集内容".into()),
+                text_escaped: None,
                 dirty: true,
                 anchor: 2,
                 head: 2,

@@ -19,7 +19,7 @@ import type { Encoding, Ending, Opened, SearchHit } from './native'
 import type { PickerKind } from './Picker'
 import type { CreationRequest } from './Explorer'
 import { cursorAnimationMaxMs, persistSettings, type Settings, scrollAnimationMaxMs, windowOpacityMin } from './settings'
-import { BackupQueue } from './session'
+import { BackupQueue, incompleteCharacter } from './session'
 import type { Restore, SavedSession } from './session'
 import { ConfirmDialog, MenuBar, Modal, TabStrip } from './ui'
 import type { DialogSpec, MenuGroup } from './ui'
@@ -499,6 +499,12 @@ export function App({ initialSettings }: { initialSettings: Settings }) {
       const { format } = buffer.tab
       const saved = buffer.state.doc
       const text = saved.toString()
+      const invalid = incompleteCharacter(text)
+      if (invalid >= 0) {
+        const line = saved.lineAt(invalid)
+        setNotice(`${buffer.tab.name} (${line.number}:${invalid - line.from + 1}) — ${t('不完全な文字があります。該当の文字を入力し直してから保存してください。')}`)
+        return false
+      }
       const expected = path === buffer.tab.path ? buffer.revision : null
       let revision: string
       try {

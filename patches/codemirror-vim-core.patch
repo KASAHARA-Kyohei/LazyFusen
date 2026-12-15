@@ -1,0 +1,31 @@
+--- a/vim.js
++++ b/vim.js
+@@ -3301,6 +3301,10 @@
+       var linewise = actionArgs.linewise == undefined ? register.linewise : actionArgs.linewise;
+       var blockwise = register.blockwise;
+       var textLines = blockwise ? text.split('\n') : undefined;
++      // Vim moves one character, while CM positions count UTF-16 code units.
++      var afterWidth = actionArgs.after
++        ? (cm.getLine(cur.line).codePointAt(cur.ch) > 0xffff ? 2 : 1)
++        : 0;
+       if (textLines) {
+         if (linewise) {
+           textLines.pop();
+@@ -3308,7 +3312,7 @@
+         for (var i = 0; i < textLines.length; i++) {
+           textLines[i] = (textLines[i] == '') ? ' ' : textLines[i];
+         }
+-        cur.ch += actionArgs.after ? 1 : 0;
++        cur.ch += afterWidth;
+         cur.ch = Math.min(lineLength(cm, cur.line), cur.ch);
+       } else if (linewise) {
+         if (vim.visualMode) {
+@@ -3322,7 +3326,7 @@
+           cur.ch = 0;
+         }
+       } else {
+-        cur.ch += actionArgs.after ? 1 : 0;
++        cur.ch += afterWidth;
+       }
+       var curPosFinal;
+       if (vim.visualMode) {

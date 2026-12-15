@@ -43,3 +43,31 @@ test('imports CRLF text for counted paste and cancels a delayed paste after focu
   await vi.waitFor(() => expect(readClipboard).toHaveBeenCalledTimes(2))
   expect(paste).toHaveBeenCalledOnce()
 })
+
+test.each(['😀', '𠮷', '語'])('Vim p inserts after the entire character %s', character => {
+  let line = character + 'ABC'
+  const cm = {
+    state: {},
+    curOp: {},
+    getOption: () => false,
+    getCursor: () => ({ line: 0, ch: 0 }),
+    setCursor: () => {},
+    getLine: () => line,
+    operation: (run: () => void) => run(),
+    replaceRange(text: string, pos: { ch: number }) {
+      line = line.slice(0, pos.ch) + text + line.slice(pos.ch)
+    },
+    getSelection: () => '',
+    somethingSelected: () => false,
+    firstLine: () => 0,
+    lastLine: () => 0,
+  }
+  const register = Vim.getRegisterController().unnamedRegister
+  register.setText('X')
+  try {
+    Vim.handleKey(cm as unknown as Parameters<typeof Vim.handleKey>[0], 'p', 'user')
+    expect(line).toBe(character + 'XABC')
+  } finally {
+    register.clear()
+  }
+})

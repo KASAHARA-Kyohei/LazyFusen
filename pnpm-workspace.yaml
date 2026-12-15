@@ -1,0 +1,2 @@
+patchedDependencies:
+  '@replit/codemirror-vim-core@0.1.0': patches/codemirror-vim-core.patch

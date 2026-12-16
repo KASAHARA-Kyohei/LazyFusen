@@ -238,6 +238,8 @@ const nativeMessages = new Map([
   ['ダイアログからファイルまたはフォルダを選択してください', 'Choose a file or folder in the dialog.'],
   ['無効なダイアログです', 'Invalid dialog.'],
   ['検索するフォルダを開いてください', 'Open a folder to search.'],
+  ['復元用バックアップは予備の保存先を使用しています。 {}', 'Using alternate recovery storage. {}'],
+  ['メモは保護されましたがウィンドウ位置を保存できませんでした。 {}', 'Notes backed up. Could not save window position. {}'],
   ['復元用バックアップが128 MiBを超えました。タブを個別に保存してください', 'Recovery data exceeds 128 MiB. Save tabs individually.'],
   ['セッションを読み込めませんでした。元のデータは {} に保存しました', 'Could not load the session. Original saved at {}'],
   ['前回のフォルダが見つかりません。エクスプローラーで開き直してください。', 'Previous folder missing. Reopen it in Explorer.'],

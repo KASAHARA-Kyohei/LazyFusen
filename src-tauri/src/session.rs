@@ -1,13 +1,13 @@
 use crate::{background, files, Access, FileError, FileResult};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
-use tempfile::NamedTempFile;
+use tempfile::Builder;
 
 const MAX_SESSION_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -77,19 +77,75 @@ pub struct Restore {
     warning: Option<String>,
 }
 
-fn data_directory(app: &AppHandle) -> FileResult<PathBuf> {
-    if let Some(override_path) = std::env::var_os("LAZYFUSEN_DATA_DIR").map(PathBuf::from) {
-        if override_path.is_absolute() {
-            return Ok(override_path);
+struct Storage {
+    primary: PathBuf,
+    alternate: PathBuf,
+}
+
+impl Storage {
+    fn for_app(app: &AppHandle) -> FileResult<Self> {
+        if let Some(primary) = std::env::var_os("LAZYFUSEN_DATA_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            return Ok(Self {
+                alternate: primary.join("recovery"),
+                primary,
+            });
+        }
+        let primary = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|error| FileError::new("session", error.to_string()))?;
+        let alternate = if cfg!(windows) {
+            primary.with_file_name("com.lazyfusen.editor-recovery")
+        } else {
+            primary.join("recovery")
+        };
+        Ok(Self { primary, alternate })
+    }
+
+    // Keep using the alternate once it contains a session. A previously locked
+    // primary can become readable again, but it no longer holds the latest edits.
+    fn active(&self) -> FileResult<&Path> {
+        if self.alternate.join("session.json").try_exists()? {
+            Ok(&self.alternate)
+        } else {
+            Ok(&self.primary)
         }
     }
-    app.path()
-        .app_local_data_dir()
-        .map_err(|error| FileError::new("session", error.to_string()))
+
+    fn write_session(&self, data: &Session) -> FileResult<&Path> {
+        let directory = self.active()?;
+        match save_json(directory, "session.json", data) {
+            Ok(()) => Ok(directory),
+            Err(error) if error.kind == "locked" && directory == self.primary => {
+                save_json(&self.alternate, "session.json", data)?;
+                Ok(&self.alternate)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn locked(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+        || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+fn retry_locked<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for delay in [30, 100] {
+        match action() {
+            Err(error) if locked(&error) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay))
+            }
+            result => return result,
+        }
+    }
+    action()
 }
 
 fn save_json<T: Serialize>(directory: &Path, name: &str, data: &T) -> FileResult<()> {
-    fs::create_dir_all(directory)?;
     let bytes =
         serde_json::to_vec(data).map_err(|error| FileError::new("session", error.to_string()))?;
     if bytes.len() as u64 > MAX_SESSION_BYTES {
@@ -98,13 +154,33 @@ fn save_json<T: Serialize>(directory: &Path, name: &str, data: &T) -> FileResult
             "復元用バックアップが128 MiBを超えました。タブを個別に保存してください",
         ));
     }
-    let mut temporary = NamedTempFile::new_in(directory)?;
-    temporary.write_all(&bytes)?;
-    temporary.as_file().sync_all()?;
-    temporary
-        .persist(directory.join(name))
-        .map_err(|error| error.error)?;
-    Ok(())
+    let path = directory.join(name);
+    let describe = |error: io::Error| {
+        FileError::new(
+            if locked(&error) { "locked" } else { "io" },
+            format!("{} — {error}", path.display()),
+        )
+    };
+    retry_locked(|| fs::create_dir_all(directory)).map_err(describe)?;
+    let mut temporary = retry_locked(|| {
+        Builder::new()
+            .prefix("lazyfusen-")
+            .suffix(".json")
+            .tempfile_in(directory)
+    })
+    .map_err(describe)?;
+    temporary.write_all(&bytes).map_err(describe)?;
+    temporary.as_file().sync_all().map_err(describe)?;
+    // Close the writer before Windows attempts the atomic replacement. Keep
+    // the same fully flushed temporary file across transient sharing failures.
+    let mut pending = Some(temporary.into_temp_path());
+    retry_locked(|| {
+        pending.take().unwrap().persist(&path).map_err(|error| {
+            pending = Some(error.path);
+            error.error
+        })
+    })
+    .map_err(describe)
 }
 
 fn recover(directory: &Path) -> FileResult<Restore> {
@@ -197,7 +273,8 @@ pub async fn load_session(app: AppHandle) -> FileResult<Restore> {
     background(move || {
         let state = app.state::<SessionState>();
         let _disk = state.disk.lock().unwrap();
-        let mut recovered = recover(&data_directory(&app)?)?;
+        let storage = Storage::for_app(&app)?;
+        let mut recovered = recover(storage.active()?)?;
         if let Some(session) = &mut recovered.session {
             let access = app.state::<Access>();
             if restore_access(session, &access) {
@@ -212,7 +289,7 @@ pub async fn load_session(app: AppHandle) -> FileResult<Restore> {
 }
 
 #[tauri::command]
-pub async fn save_session(app: AppHandle, session: Session) -> FileResult<()> {
+pub async fn save_session(app: AppHandle, session: Session) -> FileResult<Option<String>> {
     background(move || {
         let access = app.state::<Access>();
         let paths = session
@@ -228,16 +305,36 @@ pub async fn save_session(app: AppHandle, session: Session) -> FileResult<()> {
         }
         let state = app.state::<SessionState>();
         let _disk = state.disk.lock().unwrap();
-        let directory = data_directory(&app)?;
-        save_json(&directory, "session.json", &session)?;
-        if let Some(window) = app.get_webview_window("main") {
-            if let Some(geometry) = current_geometry(&window) {
-                save_json(&directory, "window.json", &geometry)?;
-            }
-        }
-        Ok(())
+        let storage = Storage::for_app(&app)?;
+        let geometry = app
+            .get_webview_window("main")
+            .as_ref()
+            .and_then(current_geometry);
+        save_backup(&storage, &session, geometry.as_ref())
     })
     .await
+}
+
+fn save_backup(
+    storage: &Storage,
+    session: &Session,
+    geometry: Option<&Geometry>,
+) -> FileResult<Option<String>> {
+    let directory = storage.write_session(session)?;
+    if let Some(geometry) = geometry {
+        if let Err(error) = save_json(directory, "window.json", geometry) {
+            return Ok(Some(format!(
+                "メモは保護されましたがウィンドウ位置を保存できませんでした。 {}",
+                error.message
+            )));
+        }
+    }
+    Ok((directory == storage.alternate).then(|| {
+        format!(
+            "復元用バックアップは予備の保存先を使用しています。 {}",
+            directory.display()
+        )
+    }))
 }
 
 fn current_geometry(window: &WebviewWindow) -> Option<Geometry> {
@@ -256,9 +353,11 @@ fn current_geometry(window: &WebviewWindow) -> Option<Geometry> {
 }
 
 pub fn restore_window(app: &AppHandle, window: &WebviewWindow) {
-    let geometry = data_directory(app)
+    let geometry = Storage::for_app(app)
         .ok()
-        .and_then(|directory| files::read_bytes(&directory.join("window.json"), 4096).ok())
+        .and_then(|storage| {
+            files::read_bytes(&storage.active().ok()?.join("window.json"), 4096).ok()
+        })
         .and_then(|bytes| serde_json::from_slice::<Geometry>(&bytes).ok());
     if let Some(geometry) = geometry {
         let on_screen = window
@@ -346,11 +445,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn atomically_round_trips_session_and_keeps_unreadable_data() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        let data = json!({
+    fn sample_session() -> serde_json::Value {
+        json!({
             "version": 1,
             "tabs": [{
                 "path": null, "name": "無題", "format": { "encoding": "utf8", "ending": "lf" },
@@ -360,7 +456,98 @@ mod tests {
             }],
             "primary": 0, "secondary": null, "activeSecondary": false, "split": null,
             "root": null, "recent": [], "explorer": false, "explorerWidth": 240
-        });
+        })
+    }
+
+    #[test]
+    fn retries_only_temporary_access_errors() {
+        let mut calls = 0;
+        retry_locked(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        let error = retry_locked(|| {
+            calls += 1;
+            Err::<(), _>(io::ErrorKind::InvalidInput.into())
+        })
+        .unwrap_err();
+        assert_eq!(calls, 3);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn locked_session_preserves_original_and_restores_alternate_after_unlock() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage {
+            primary: temp.path().join("通常"),
+            alternate: temp.path().join("予備"),
+        };
+        let mut session: Session = serde_json::from_value(sample_session()).unwrap();
+        assert!(save_backup(&storage, &session, None).unwrap().is_none());
+        #[cfg(windows)]
+        let target = storage.primary.join("session.json");
+        #[cfg(not(windows))]
+        let target = storage.primary.clone();
+        let original = fs::metadata(&target).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&target, readonly).unwrap();
+        session.tabs[0].text = Some("変更".into());
+        let result = save_backup(&storage, &session, None);
+        fs::set_permissions(&target, original).unwrap();
+        assert!(result.unwrap().unwrap().contains("予備"));
+        let text = |dir: &Path| {
+            recover(dir)
+                .unwrap()
+                .session
+                .unwrap()
+                .tabs
+                .remove(0)
+                .text
+                .unwrap()
+        };
+        assert_eq!(text(&storage.primary), "復元");
+        assert_eq!(text(storage.active().unwrap()), "変更");
+        session.tabs[0].text = Some("続き".into());
+        save_backup(&storage, &session, None).unwrap();
+        assert_eq!(text(storage.active().unwrap()), "続き");
+        assert_eq!(text(&storage.primary), "復元");
+    }
+
+    #[test]
+    fn geometry_failure_does_not_fail_session_save() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage {
+            primary: temp.path().into(),
+            alternate: temp.path().join("other"),
+        };
+        fs::create_dir(storage.primary.join("window.json")).unwrap();
+        let session: Session = serde_json::from_value(sample_session()).unwrap();
+        let geometry = Geometry {
+            x: 0,
+            y: 0,
+            width: 700.,
+            height: 500.,
+            maximized: false,
+        };
+        let warning = save_backup(&storage, &session, Some(&geometry))
+            .unwrap()
+            .unwrap();
+        assert!(warning.contains("window.json"));
+        assert!(recover(&storage.primary).unwrap().session.is_some());
+    }
+
+    #[test]
+    fn atomically_round_trips_session_and_keeps_unreadable_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let data = sample_session();
         save_json(dir, "session.json", &data).unwrap();
         let recovered = recover(dir).unwrap().session.unwrap();
         assert_eq!(recovered.tabs[0].text.as_deref(), Some("復元"));

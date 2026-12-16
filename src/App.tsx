@@ -116,8 +116,13 @@ export function App({ initialSettings }: { initialSettings: Settings }) {
   const closing = useRef(false)
   const sessionFailed = useRef(false)
   const initialTab = useRef(layout.primary)
+  const backupWarning = useRef<string | null>(null)
   const [backup] = useState(() => new BackupQueue(
-    () => native('save_session', { session: sessionSnapshot.current() }),
+    async () => {
+      const warning = await native<string | null>('save_session', { session: sessionSnapshot.current() })
+      if (warning && warning !== backupWarning.current) setNotice(localizeError(warning))
+      backupWarning.current = warning
+    },
     error => setNotice(`${t('復元用バックアップを保存できませんでした。')} ${nativeError(error).message}`),
   ))
   const sessionSnapshot = useRef<() => SavedSession>(() => { throw new Error(t('セッションを初期化しています')) })

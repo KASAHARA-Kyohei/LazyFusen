@@ -121,6 +121,8 @@ Recovery snapshots include unsaved text, tabs, splits, cursor positions, recent 
 - Windows — `%LOCALAPPDATA%\com.lazyfusen.editor\`
 - macOS — `~/Library/Application Support/com.lazyfusen.editor/`
 
+If a session write stays locked after two retries, LazyFusen tries `%LOCALAPPDATA%\com.lazyfusen.editor-recovery\` on Windows or the `recovery` subfolder on macOS and in custom data directories. Once that location contains a session, subsequent launches use it. The original backup stays in place. If both locations fail, save your notes manually before quitting. A window-position warning alone means the notes were backed up.
+
 Set `LAZYFUSEN_DATA_DIR` to an absolute path to isolate test sessions. Autosave to existing files is opt-in (**Autosave Existing Files**). It runs after about 1.2 seconds of inactivity. Untitled notes and files with conflicting changes stay in recovery storage.
 
 ## Build from source

@@ -60,6 +60,8 @@ open -a LazyFusen --args "$PWD" "$PWD/notes.txt"
 
 Type directly into a new note. Press `Esc` to enter Normal mode, then `Space` to see available commands. Type a sequence at your own pace or press `Esc` to cancel. Toggle Vim editing with **View → Vim Mode** and customize shortcuts and Ex aliases under **View → Keyboard Shortcuts**.
 
+Set **Return to NORMAL** to two letters or digits such as `jj` or `jk`. Type them within 200 ms in Insert mode. Leave it blank (default) to disable the sequence. `Esc` still works.
+
 | Keys | Action |
 | --- | --- |
 | `Esc` / `i` | Normal / Insert mode |

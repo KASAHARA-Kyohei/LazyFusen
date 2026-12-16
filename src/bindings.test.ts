@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { compileBindings, matching, normalizeBinding, validateBindings, validateExAliases, validateWindowShortcut } from './bindings'
+import { compileBindings, validateInsertEscape, matching, normalizeBinding, validateBindings, validateExAliases, validateWindowShortcut } from './bindings'
 
 test('resolves WhichKey prefixes and rapid paths from the same configured map', () => {
   const bindings = compileBindings(validateBindings({ grep: 'space f g', previous: 'shift+a' }))
@@ -27,4 +27,9 @@ test('validates a single global window shortcut and protects existing commands',
   expect(() => validateWindowShortcut('Ctrl+M Ctrl+N', {}, false)).toThrow('同時押し')
   expect(() => validateWindowShortcut('Cmd+S', {}, true)).toThrow('保存')
   expect(() => validateWindowShortcut('Ctrl+Alt+M', { palette: 'Ctrl+Alt+M' }, false)).toThrow('コマンドパレット')
+})
+
+test('allows an optional two-key insert escape without accepting Vim commands', () => {
+  for (const keys of ['', 'jj', 'jk', 'X2']) expect(validateInsertEscape(' ' + keys + ' ')).toBe(keys)
+  for (const keys of ['j', 'jjj', 'j k', 'ＪＪ', '<Esc>']) expect(() => validateInsertEscape(keys)).toThrow()
 })

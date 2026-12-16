@@ -98,12 +98,13 @@ export function KeyboardGuide({ bindings, prefix, select }: {
   </aside>
 }
 
-export function ShortcutSettings({ overrides, aliases, windowShortcut, save, cancel }: {
-  overrides: Bindings; aliases: ExAliases; windowShortcut?: string | null
-  save: (values: Bindings, commands: ExAliases, shortcut: string) => Promise<void>; cancel: () => void
+export function ShortcutSettings({ overrides, aliases, windowShortcut, insertEscape, save, cancel }: {
+  overrides: Bindings; aliases: ExAliases; insertEscape: string; windowShortcut?: string | null
+  save: (values: Bindings, commands: ExAliases, shortcut: string, escapeKeys: string) => Promise<void>; cancel: () => void
 }) {
   const [values, setValues] = useState(overrides)
   const [commands, setCommands] = useState(aliases)
+  const [escapeKeys, setEscapeKeys] = useState(insertEscape)
   const [shortcut, setShortcut] = useState(windowShortcut ?? '')
   const [recording, setRecording] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -114,7 +115,7 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
       if (saving) return
       setError('')
       setSaving(true)
-      try { await save(values, commands, shortcut) }
+      try { await save(values, commands, shortcut, escapeKeys) }
       catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)) }
       finally { setSaving(false) }
     }}>
@@ -141,6 +142,10 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
       </div>}
       <p>{t('連続入力は空白、同時押しは + で区切ります。例は Space f f または Ctrl+S です。')}</p>
       <div className="shortcut-fields">
+        <label>{t('NORMALに戻る（半角英数字2文字、空欄で無効）')}
+          <input spellCheck={false} autoCapitalize="off" disabled={saving} placeholder="jj" value={escapeKeys}
+            onChange={event => setEscapeKeys(event.target.value)} />
+        </label>
         {compileBindings({}).map(binding => <label key={binding.id}>{binding.label}
           <input spellCheck={false} disabled={saving} placeholder={binding.keys} value={values[binding.id] ?? ''}
             onChange={event => setValues(current => ({ ...current, [binding.id]: event.target.value }))} />
@@ -152,7 +157,7 @@ export function ShortcutSettings({ overrides, aliases, windowShortcut, save, can
       </div>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" disabled={saving} onClick={() => { setValues({}); setCommands({}); setShortcut(defaultWindowShortcut); setError('') }}>{t('既定に戻す')}</button>
+        <button type="button" disabled={saving} onClick={() => { setValues({}); setCommands({}); setEscapeKeys(''); setShortcut(defaultWindowShortcut); setError('') }}>{t('既定に戻す')}</button>
         <button type="button" disabled={saving} onClick={cancel}>{t('キャンセル')}</button>
         <button className="primary" type="submit" disabled={saving}>{t('適用')}</button>
       </div>

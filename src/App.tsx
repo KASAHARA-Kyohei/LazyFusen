@@ -7,7 +7,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Moon, PanelLeft, Pin, Plus, Sun, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import logo from '../assets/logo.svg'
-import { keyboardChord, validateBindings, validateExAliases, validateWindowShortcut } from './bindings'
+import { keyboardChord, validateInsertEscape, validateBindings, validateExAliases, validateWindowShortcut } from './bindings'
 import type { Shortcut } from './bindings'
 import { KeyboardGuide, ShortcutSettings, useKeyboardGuide } from './KeyboardGuide'
 import { EditorPane } from './EditorPane'
@@ -955,9 +955,10 @@ export function App({ initialSettings }: { initialSettings: Settings }) {
         </div>
       </div>
     </Modal>}
-    {shortcutSettings && <ShortcutSettings overrides={settings.bindings} aliases={settings.exAliases}
+    {shortcutSettings && <ShortcutSettings insertEscape={settings.insertEscape} overrides={settings.bindings} aliases={settings.exAliases}
       windowShortcut={desktop ? settings.windowShortcut : undefined}
-      save={async (values, commands, shortcut) => {
+      save={async (values, commands, shortcut, escapeKeys) => {
+        const insertEscape = validateInsertEscape(escapeKeys)
         const bindings = validateBindings(values)
         const exAliases = validateExAliases(commands)
         const windowShortcut = desktop ? validateWindowShortcut(shortcut, bindings, mac) : settings.windowShortcut
@@ -965,7 +966,7 @@ export function App({ initialSettings }: { initialSettings: Settings }) {
           throw new Error(nativeError(error).message)
         })
         keys.cancel()
-        setSettings(current => ({ ...current, bindings, exAliases, windowShortcut }))
+        setSettings(current => ({ ...current, bindings, exAliases, insertEscape, windowShortcut }))
         setShortcutSettings(false)
         requestAnimationFrame(() => focusEditor())
       }}

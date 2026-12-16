@@ -145,6 +145,7 @@ export class Workspace {
   private mounts = new Map<EditorView, string>()
   private current: string | null = null
   private serial = 0
+  private insertEscape = ''
   private exMappings: string[] = []
 
   readonly clipboard: VimClipboard
@@ -356,6 +357,11 @@ export class Workspace {
   configure(settings: Settings) {
     const previous = this.settings
     this.settings = settings
+    if (settings.insertEscape !== this.insertEscape) {
+      if (this.insertEscape) Vim.unmap(this.insertEscape, 'insert')
+      this.insertEscape = settings.insertEscape
+      if (this.insertEscape) Vim.map(this.insertEscape, '<Esc>', 'insert')
+    }
     if (settings.exAliases !== previous.exAliases || this.exMappings.length === 0) {
       for (const alias of this.exMappings) Vim.unmap(alias, '')
       this.exMappings = exEntries.flatMap(([id, item]) => {

@@ -1,4 +1,4 @@
-import { defaultWindowShortcut, normalizeWindowShortcut, validateBindings, validateExAliases } from './bindings'
+import { defaultWindowShortcut, normalizeWindowShortcut, validateInsertEscape, validateBindings, validateExAliases } from './bindings'
 import type { Bindings, ExAliases } from './bindings'
 import { systemLocale, type Locale } from './i18n'
 
@@ -11,6 +11,7 @@ export type Settings = {
   fontSize: number
   cursorAnimationMs: number
   scrollAnimationMs: number
+  insertEscape: string
   bindings: Bindings
   exAliases: ExAliases
   hidden: boolean
@@ -24,7 +25,7 @@ export const cursorAnimationMaxMs = 160
 export const scrollAnimationMaxMs = 320
 export const windowOpacityMin = 50
 
-export const defaults: Settings = { locale: systemLocale(globalThis.navigator?.language ?? 'en'), theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false, windowShortcut: defaultWindowShortcut, windowOpacity: 100 }
+export const defaults: Settings = { locale: systemLocale(globalThis.navigator?.language ?? 'en'), theme: 'dark', vim: true, numbers: 'absolute', wrap: true, fontSize: 14, cursorAnimationMs: 80, scrollAnimationMs: 160, insertEscape: '', bindings: {}, exAliases: {}, hidden: false, autoSave: false, alwaysOnTop: false, windowShortcut: defaultWindowShortcut, windowOpacity: 100 }
 
 function readDuration(value: unknown, fallback: number, maximum: number) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -45,6 +46,7 @@ export function readSettings(): Settings {
       windowShortcut: value.windowShortcut === null ? null : typeof value.windowShortcut === 'string'
         ? normalizeWindowShortcut(value.windowShortcut) ?? defaults.windowShortcut : defaults.windowShortcut,
       windowOpacity: Math.max(windowOpacityMin, Math.round(readDuration(value.windowOpacity, defaults.windowOpacity, 100))),
+      insertEscape: validateInsertEscape(value.insertEscape ?? ''),
       bindings: validateBindings(value.bindings ?? {}),
       exAliases: validateExAliases(value.exAliases ?? {}),
     }

@@ -171,6 +171,8 @@ const english = {
   'コマンド': 'Command',
   'キーガイド': 'Key guide',
   'キーバインド設定': 'Keyboard Shortcuts',
+  'NORMALに戻る（半角英数字2文字、空欄で無効）': 'Return to NORMAL (two letters or digits, blank to disable)',
+  'NORMALに戻るキーは半角英数字2文字で指定してください。': 'Enter two ASCII letters or digits to return to NORMAL.',
   '無効': 'Disabled',
   '同時押しを入力…': 'Press a shortcut…',
   'キーを記録': 'Record keys',

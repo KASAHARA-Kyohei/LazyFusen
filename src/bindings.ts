@@ -1,4 +1,12 @@
 import { locale, t } from './i18n'
+export function validateInsertEscape(value: string) {
+  const keys = value.trim()
+  if (keys && !/^[a-zA-Z0-9]{2}$/.test(keys)) {
+    throw new Error(t('NORMALに戻るキーは半角英数字2文字で指定してください。'))
+  }
+  return keys
+}
+
 export const shortcuts = {
   explorer: { get label() { return t('エクスプローラー') }, group: '', keys: 'Space e', scope: 'normal' },
   files: { get label() { return t('ファイル検索') }, get group() { return t('ファイル') }, keys: 'Space f f', scope: 'normal' },

@@ -1,6 +1,12 @@
 import { getCM, Vim } from '@replit/codemirror-vim'
 import type { EditorView } from '@codemirror/view'
 
+export function blockVimTextInput(view: EditorView) {
+  const cm = getCM(view)
+  const mode = cm?.state.vim
+  return Boolean(mode && !mode.insertMode && !cm?.curOp?.isVimOp)
+}
+
 // WebView2 may report key="Process" and keyCode=229 even for Escape.
 function isEscape(event: KeyboardEvent) {
   return (event.code === 'Escape' || event.key === 'Escape' || event.keyCode === 27)

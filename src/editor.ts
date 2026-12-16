@@ -8,6 +8,7 @@ import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, h
 import { tags } from '@lezer/highlight'
 import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { exEntries } from './bindings'
+import { blockVimTextInput } from './imeEscape'
 import { VimClipboard } from './vimClipboard'
 import { cursorMotion } from './cursorMotion'
 import { detectLanguage, loadLanguage, plainText } from './languages'
@@ -208,12 +209,9 @@ export class Workspace {
         scrollMotion.of(scrollAnimationDuration.of(this.settings.scrollAnimationMs)),
         syntax.of([]), softTheme, syntaxHighlighting(highlighting),
         search({ top: false }), keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
-        Prec.highest(EditorView.inputHandler.of((view, _from, _to, _text, insert) => {
-          const mode = getCM(view)?.state.vim
-          if (!view.compositionStarted || !mode || mode.insertMode) return false
-          view.dispatch(insert())
-          return true
-        })),
+        // IME commits can arrive after compositionend. Consume the DOM edit
+        // without dispatching it. Vim commands edit via separate transactions.
+        Prec.highest(EditorView.inputHandler.of(blockVimTextInput)),
         translation.of(editorLabels(this.settings)),
       ],
     })

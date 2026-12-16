@@ -1,6 +1,7 @@
 import { EditorView } from '@codemirror/view'
 import { getCM, Vim } from '@replit/codemirror-vim'
 import { useLayoutEffect, useRef } from 'react'
+import { watchImeEscape } from './imeEscape'
 import { composing } from './editor'
 import type { ExAction, Workspace } from './editor'
 
@@ -28,8 +29,11 @@ export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditor
     editor.current = view
     callbacks.current.onMount(view)
     const focus = () => callbacks.current.activate(view)
+    const escape = watchImeEscape(view)
     const key = (event: KeyboardEvent) => {
+      escape.cancel()
       if (composing(event) || view.compositionStarted) {
+        escape.request(event)
         // Keep the browser's native IME action and skip the Vim key handler.
         event.stopImmediatePropagation()
       } else if (callbacks.current.onEditorKey?.(event, view)) {
@@ -42,6 +46,7 @@ export function EditorPane({ id, workspace, activate, onEx, autoInsert, onEditor
     return () => {
       parent.removeEventListener('focusin', focus)
       parent.removeEventListener('keydown', key, true)
+      escape.destroy()
       workspace.detach(view)
       view.destroy()
       editor.current = null

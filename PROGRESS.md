@@ -55,6 +55,11 @@ Neo-tree 風エクスプローラーでは、作成・名前変更の Enter 確�
 
 - Vim の insert マッピングに任意の半角英数字2文字を設定可能。Chromium で初期無効、jj、jk への変更、時間を空けた入力、再起動後の設定復元を確認。
 
+## Issue #7 全角入力と Esc
+
+- WebView2 の Process キー、変換終了後のモード変更、keyup のみ届くケースに対応。Chromium の合成イベントで通常の変換キーを横取りせず、Esc で本文を維持して NORMAL に戻ることを確認。
+- Windows 実機では Microsoft IME をオンにして確定後・変換中に Esc を確認。IME が変換を続ける間は変換終了まで待機し、OS がキーイベントをすべて消費した場合は再度 Esc が必要。
+
 ## 検証が残っている項目
 
 - Windows 10 / 11 の実機で NSIS、WebView2、ポータブル ZIP、ファイル関連付け、右クリックメニュー、ごみ箱、ドロップ、Microsoft IME を確認する。[Windows 実機の確認手順](README.ja.md#windows-実機の確認手順)
